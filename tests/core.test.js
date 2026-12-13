@@ -6,7 +6,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { JSDOM } = require("jsdom");
 
-const CORE = fs.readFileSync(path.join(__dirname, "../extension/content/core.js"), "utf8");
+const EXT = path.join(__dirname, "../extension");
+const SCRIPTS = ["lib/vision-view.js", "content/ui.js", "content/core.js"].map((f) => fs.readFileSync(path.join(EXT, f), "utf8"));
+const ANSWER = JSON.parse(fs.readFileSync(path.join(__dirname, "data/vision-answer.json"), "utf8"));
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 function setup(site, stored) {
@@ -27,7 +29,7 @@ function setup(site, stored) {
   };
   const connects = [];
   const storageListeners = [];
-  w.eval(CORE);
+  for (const src of SCRIPTS) w.eval(src);
   const core = w.FBVCore.makeCore(site || {});
   const post = (id, groupId) => core.newState({ postId: id, photos: ["https://scontent.fbcdn.net/a.jpg"], date: "2026-12-01", text: "", comments: [], groupId: groupId || "" }, null);
   const st = post("fb:1");
@@ -190,11 +192,14 @@ test("Codex's re-read moving the place or date re-runs the Vision answer shown",
   const { now, site } = movingSite();
   const { w, core, st, vision } = setup(site);
   try {
-    core.act.runVision(st);
+    core.act.clickTool(st, "vision"); // opens the card and runs Vision
     await wait(10);
-    vision[0].resolve({ ok: true, data: { answer: "for no place" } });
+    vision[0].resolve({ ok: true, data: ANSWER });
     await tick();
     assert.equal(st.vision.status, "done");
+    const vsec = () => [...w.document.querySelector("fbv-card").shadowRoot.querySelectorAll(".sec")].find((s) => /MycoMap Vision/.test(s.textContent));
+    assert.match(vsec().textContent, /Panaeolus/);
+    assert.equal(vsec().querySelector(".prev"), null, "a finished answer isn't marked old");
 
     now.place = { label: "Santa Cruz", lat: 37, lng: -122 };
     now.date = "2026-11-30";
@@ -202,7 +207,18 @@ test("Codex's re-read moving the place or date re-runs the Vision answer shown",
     await wait(50);
     assert.equal(vision.length, 2, "Vision asked again");
     assert.deepEqual([vision[1].msg.place.lat, vision[1].msg.date], [37, "2026-11-30"]);
-    assert.equal(st.vision.status, "running", "the old answer isn't left beside the new place");
+    assert.equal(st.vision.status, "running");
+    // The card keeps the old answer until the new one comes, marked as the previous one.
+    const note = vsec().querySelector(".prev");
+    assert.ok(note, "the old answer is marked as the previous one");
+    assert.match(note.textContent, /previous/);
+    const answer = vsec().querySelector(".answer");
+    assert.ok(note.compareDocumentPosition(answer) & w.Node.DOCUMENT_POSITION_FOLLOWING, "the note comes before the old answer it dims");
+
+    vision[1].resolve({ ok: true, data: ANSWER });
+    await tick();
+    assert.equal(st.vision.status, "done");
+    assert.equal(vsec().querySelector(".prev"), null, "the new answer isn't marked old");
   } finally {
     w.close(); // Codex's elapsed-time timer would keep the test running
   }

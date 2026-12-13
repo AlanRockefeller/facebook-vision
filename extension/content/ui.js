@@ -54,6 +54,7 @@
   .warn { background: #fff4d6; border: 1px solid #f0d58a; padding: 5px 7px; border-radius: 6px; margin: 4px 0; }
   .bad { background: #fde2e2; border: 1px solid #f3a6a6; padding: 5px 7px; border-radius: 6px; margin: 4px 0; }
   .err { color: #a32020; margin: 4px 0; }
+  .prev ~ * { opacity: .5; }
   ul { margin: 4px 0 4px 18px; padding: 0; }
   li { margin: 2px 0; }
   .specs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 6px 0; }
@@ -286,8 +287,13 @@
         return;
       }
       if (t.status === "running") {
-        sec.append(h("div", { class: "muted" }, "Asking Vision…"));
-        if (!t.data) return;
+        if (!t.data) {
+          sec.append(h("div", { class: "muted" }, "Asking Vision…"));
+          return;
+        }
+        // The answer still shown was asked with the place and date as they were: say
+        // so, and dim it, until the new one comes.
+        sec.append(h("div", { class: "muted prev" }, "Asking Vision again… Until it answers, the dimmed answer below is the previous one."));
       }
       if (t.status === "error") {
         sec.append(h("div", { class: "err" }, t.error));
