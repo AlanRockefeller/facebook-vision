@@ -122,3 +122,43 @@ for (const f of fs.existsSync(fixtures) ? fs.readdirSync(fixtures).filter((x) =>
     }
   });
 }
+
+// Small hand-made posts for cases the synthetic feed doesn't have.
+function post(inner) {
+  const dom = new JSDOM(`<!DOCTYPE html><body><div role="feed"><div aria-posinset="1">${inner}</div></div></body>`,
+    { url: "https://www.facebook.com/groups/pnwmushrooms/" });
+  const doc = dom.window.document;
+  return { unit: doc.querySelector('[aria-posinset="1"]'), loc: dom.window.location, doc };
+}
+const PHOTO = '<a href="https://www.facebook.com/photo/?fbid=1"><img src="https://scontent.xx.fbcdn.net/v/p_n.jpg" width="400" height="300"></a>';
+
+test("a reply nested in a comment isn't folded into the parent comment", () => {
+  const { unit, loc, doc } = post(`
+    <div data-ad-rendering-role="story_message"><div dir="auto">What is this?</div></div>${PHOTO}
+    <div role="article" aria-label="Comment by Sam Sample 1 day ago"><div dir="auto">Russula</div>
+      <div role="article" aria-label="Reply by Pat Example 1 day ago"><div dir="auto">Smells fishy</div></div>
+    </div>`);
+  const info = Dom.postInfo(unit, loc, doc, NOW);
+  assert.deepEqual(info.comments, ["Sam Sample: Russula", "Pat Example: Smells fishy"]);
+});
+
+test("the post's own permalink wins over a post linked in its text", () => {
+  const { unit, loc, doc } = post(`
+    <a href="https://www.facebook.com/permalink.php?story_fbid=123&id=9" aria-label="2d">2d</a>
+    <div data-ad-rendering-role="story_message"><div dir="auto">Same as
+      <a href="https://www.facebook.com/groups/pnwmushrooms/posts/999/">this one</a></div></div>${PHOTO}`);
+  assert.equal(Dom.postInfo(unit, loc, doc, NOW).postId, "123");
+  // With no link of its own, a linked post is still better than nothing.
+  const bare = post(`<div data-ad-rendering-role="story_message"><div dir="auto">
+    <a href="https://www.facebook.com/groups/pnwmushrooms/posts/999/">see</a></div></div>
+    <img src="https://scontent.xx.fbcdn.net/v/p_n.jpg" width="400" height="300">`);
+  assert.equal(Dom.postInfo(bare.unit, bare.loc, bare.doc, NOW).postId, "999");
+});
+
+test("a timestamp inside a comment isn't taken as the post's date", () => {
+  const { unit, loc, doc } = post(`
+    <a href="https://www.facebook.com/groups/pnwmushrooms/posts/987/" aria-label="2d">2d</a>${PHOTO}
+    <div role="article" aria-label="Comment by Sam Sample"><div dir="auto">Nice</div>
+      <abbr data-utime="${Date.UTC(2025, 0, 1) / 1000}">Jan 1, 2025</abbr></div>`);
+  assert.equal(Dom.postInfo(unit, loc, doc, NOW).date, "2026-12-08");
+});

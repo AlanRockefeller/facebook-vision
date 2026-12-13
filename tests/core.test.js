@@ -1,0 +1,113 @@
+// The shared per-post actions in content/core.js, with a fake `browser` whose
+// Vision answers we release by hand.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { JSDOM } = require("jsdom");
+
+const CORE = fs.readFileSync(path.join(__dirname, "../extension/content/core.js"), "utf8");
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+function setup(site) {
+  const w = new JSDOM("<!DOCTYPE html><body></body>", { url: "https://www.facebook.com/", runScripts: "outside-only" }).window;
+  const vision = []; // { msg, resolve } per Vision request
+  w.browser = {
+    storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener() {} } },
+    runtime: {
+      sendMessage: (m) => (m.type === "vision" ? new Promise((resolve) => vision.push({ msg: m, resolve })) : Promise.resolve()),
+      connect: () => {
+        connects.push(1);
+        return { onMessage: { addListener() {} }, onDisconnect: { addListener() {} }, postMessage() {}, disconnect() {} };
+      },
+    },
+  };
+  const connects = [];
+  w.eval(CORE);
+  const core = w.FBVCore.makeCore(site || {});
+  const post = (id, groupId) => core.newState({ postId: id, photos: ["https://scontent.fbcdn.net/a.jpg"], date: "2026-12-01", text: "", comments: [], groupId: groupId || "" }, null);
+  const st = post("fb:1");
+  return { w, core, st, vision, connects, post };
+}
+
+test("a date changed while Vision runs is sent in a second request, and only its answer is kept", async () => {
+  const { core, st, vision } = setup();
+  core.act.runVision(st);
+  await tick();
+  assert.equal(vision.length, 1);
+  assert.equal(vision[0].msg.date, "2026-12-01");
+
+  core.act.setDate(st, "2026-11-20");
+  assert.equal(vision.length, 1, "no second request while the first is out");
+  vision[0].resolve({ ok: true, data: { answer: "old" } });
+  await tick();
+  await tick();
+  assert.equal(vision.length, 2, "re-run after the first answer");
+  assert.equal(vision[1].msg.date, "2026-11-20");
+  assert.equal(vision[1].msg.postId, "fb:1", "same client_ref, so not charged twice");
+  assert.equal(st.vision.status, "running", "the stale answer isn't shown as done");
+
+  vision[1].resolve({ ok: true, data: { answer: "new" } });
+  await tick();
+  assert.equal(st.vision.status, "done");
+  assert.equal(st.vision.data.answer, "new");
+});
+
+test("a place cleared while Vision runs is re-run without the place", async () => {
+  const { core, st, vision } = setup();
+  await core.act.setPlace(st, { label: "Santa Cruz", lat: 36.97, lng: -122.03 });
+  core.act.runVision(st);
+  await tick();
+  assert.equal(vision[0].msg.place.label, "Santa Cruz");
+  core.act.clearPlace(st);
+  vision[0].resolve({ ok: true, data: { answer: "with place" } });
+  await tick();
+  await tick();
+  assert.equal(vision.length, 2);
+  assert.equal(vision[1].msg.place, null);
+});
+
+test("clicking Vision twice quickly sends one request", async () => {
+  const { core, st, vision } = setup();
+  core.act.runVision(st);
+  core.act.runVision(st);
+  await tick();
+  assert.equal(vision.length, 1);
+});
+
+test("posts using their group's place follow when it changes or is removed", async () => {
+  const { core, post } = setup();
+  const a = post("fb:a", "g1");
+  const b = post("fb:b", "g1");
+  const own = post("fb:own", "g1");
+  await core.act.setPlace(own, { label: "My spot", lat: 1, lng: 1 });
+  await core.act.setPlace(a, { label: "Marin", lat: 38, lng: -122.6 }, { group: true });
+  assert.equal(b.place.label, "Marin", "another post in the group takes it");
+  assert.equal(own.place.label, "My spot", "a post's own place is kept");
+
+  await core.act.setPlace(a, { label: "Sonoma", lat: 38.4, lng: -122.7 }, { group: true });
+  assert.equal(b.place.label, "Sonoma", "and follows a change");
+  assert.equal(own.place.label, "My spot");
+
+  core.act.clearPlace(b);
+  await core.act.setPlace(a, { label: "Napa", lat: 38.3, lng: -122.3 }, { group: true });
+  assert.equal(b.place, null, "a place cleared on the post stays cleared");
+
+  await core.act.forgetGroupPlace(a);
+  const c = post("fb:c", "g1");
+  assert.equal(c.place, null, "no group place left");
+  assert.equal(own.place.label, "My spot");
+});
+
+test("Codex cancelled while the post is re-read never starts", async () => {
+  const { w, core, st, connects } = setup({ reload: () => new Promise((r) => setTimeout(r, 30)) });
+  try {
+    core.act.runCodex(st);
+    core.act.cancelCodex(st);
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(connects.length, 0, "no connection to the helper");
+    assert.equal(st.codex.status, "idle");
+  } finally {
+    w.close(); // clears the elapsed-time timer a wrongly started run would leave
+  }
+});

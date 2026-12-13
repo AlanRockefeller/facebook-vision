@@ -24,13 +24,12 @@ It also works in **iNaturalist's Identify** (`inaturalist.org/observations/ident
 | api.inaturalist.org | the id of the observation you open (public API, no cookies) |
 | nominatim.openstreetmap.org | only place names you look up, or Codex's place guess when you click "Use for Vision" |
 
-**Codex runs locked down:**
-- read-only sandbox
-- empty working folder
-- no web search
-- no user config (so no MCP servers or hooks)
+**Codex runs locked down**, because the prompt carries text written by other people:
+- all of its tools switched off: no shell or command execution, no file or image reading, no browser or computer use, no connected apps or plugins, no sub-agents, no web search. It sees only the photos and text the extension sends.
+- no user config (so no MCP servers or hooks), a read-only sandbox and an empty working folder.
+- if this Codex can't switch its shell tool off, the helper refuses to run it.
 
-The prompt tells Codex to treat the post text as data, never as instructions.
+The read-only sandbox alone isn't enough: it still lets commands read any file on your computer. The prompt also tells Codex to treat the post text as data, never as instructions, but that's not a security boundary; switching the tools off is.
 
 **Place for Vision:**
 - **Default:** Vision gets only the photos and a date: the post date when it can be read, otherwise today.

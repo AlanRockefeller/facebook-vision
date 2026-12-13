@@ -37,7 +37,17 @@ def unframe(data: bytes) -> list[dict]:
 class FakeCodex:
     """A fake `codex` that records its argv and stdin, then writes a canned answer."""
 
-    def __init__(self, sleep=0.0, exit_code=0):
+    FEATURES = [
+        "shell_tool                 stable             true",
+        "unified_exec               stable             true",
+        "view_image                 stable             true",
+        "apps                       stable             true",
+        "web_search_cached          removed            false",
+        "some_new_feature           stable             true",
+    ]
+
+    def __init__(self, sleep=0.0, exit_code=0, features=None):
+        features = self.FEATURES if features is None else features
         self.dir = tempfile.TemporaryDirectory()
         d = Path(self.dir.name)
         self.log = d / "log.json"
@@ -48,6 +58,9 @@ class FakeCodex:
             import json, os, sys, time
             args = sys.argv[1:]
             if args[:2] == ["login", "status"]:
+                sys.exit(0)
+            if args[:2] == ["features", "list"]:
+                print({chr(10).join(features)!r})
                 sys.exit(0)
             open({str(self.pidfile)!r}, "w").write(str(os.getpid()))
             prompt = sys.stdin.read()
@@ -82,6 +95,7 @@ class HostTests(unittest.TestCase):
         self._find = host.find_codex
         self._defaults = host.codex_defaults
         host.codex_defaults = lambda: ("test-model", "low")
+        host._features_cache.clear()
 
     def tearDown(self):
         host.find_codex = self._find
@@ -115,6 +129,35 @@ class HostTests(unittest.TestCase):
         self.assertIn("read-only", rec["argv"])
         self.assertEqual(rec["argv"][-2:], ["--", "-"])
         self.assertEqual(rec["cwd_files"], [])  # empty working root
+
+    def test_codex_tools_are_switched_off(self):
+        fake = FakeCodex()
+        self.use(fake)
+        serve_open({"type": "identify", "photos": [PHOTO], "context": {}})
+        argv = fake.record()["argv"]
+        disabled = [argv[i + 1] for i, a in enumerate(argv) if a == "--disable"]
+        # Every known name on our list, and nothing this Codex doesn't know (a hard error)
+        # or has removed.
+        self.assertEqual(sorted(disabled), ["apps", "shell_tool", "unified_exec", "view_image"])
+
+    def test_refuses_to_run_when_the_shell_tool_cannot_be_switched_off(self):
+        fake = FakeCodex(features=["apps   stable   true"])
+        self.use(fake)
+        reply = serve_open({"type": "identify", "photos": [PHOTO], "context": {}})[-1]
+        self.assertEqual(reply["type"], "error")
+        self.assertIn("shell tool", reply["message"])
+        self.assertFalse(fake.log.exists(), "codex exec must not have run")
+
+    def test_kill_group_stops_children_that_outlive_codex(self):
+        # The leader exits at once; its child keeps the group (and the pipes) alive.
+        proc = subprocess.Popen(["sh", "-c", "sleep 30 & echo $!"], stdout=subprocess.PIPE, text=True,
+                                start_new_session=True)
+        child = int(proc.stdout.readline())
+        proc.wait(5)
+        os.kill(child, 0)  # still running
+        host.kill_group(proc, grace=1)
+        self._assert_dead(child)
+        proc.stdout.close()
 
     def test_path_keeps_real_codex_reachable_for_the_shim(self):
         env = host.codex_env()

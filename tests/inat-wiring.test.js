@@ -22,6 +22,7 @@ function setup() {
     runtime: {
       sendMessage: async (m) => {
         sent.push(m);
+        if (m.type === "inatObservation" && m.id === "999") return { ok: false, error: "fake load failure" };
         if (m.type === "inatObservation") return { ok: true, info: Inat.observationInfo(Object.assign({}, OBS, { id: Number(m.id) })) };
         if (m.type === "vision") return { ok: false, error: "fake vision" };
         return undefined;
@@ -61,9 +62,13 @@ test("Identify: button in the modal header, card inside the modal, follows next/
     assert.ok(card.shadowRoot.querySelector(".card.inmodal"));
     assert.match(card.shadowRoot.textContent, /Observation 1234567/);
 
-    // Next observation: React reuses the modal and changes the link.
+    // Next observation: React reuses the modal and changes the link. The old card
+    // goes at once, while the new observation is still loading...
     goTo(doc, "7654321");
-    await sleep(2000);
+    await sleep(400);
+    assert.equal(doc.querySelector("fbv-card"), null, "previous observation's card hidden while loading");
+    // ...and comes back on the new one once it has loaded.
+    await sleep(1600);
     bars = doc.querySelectorAll("fbv-bar");
     assert.equal(bars.length, 1, "old button removed");
     assert.match(card.shadowRoot.textContent, /Observation 7654321/, "card followed");
@@ -80,6 +85,12 @@ test("Identify: button in the modal header, card inside the modal, follows next/
     doc.addEventListener("keydown", () => leaked++);
     card.shadowRoot.querySelector("input").dispatchEvent(new w.KeyboardEvent("keydown", { key: "a", bubbles: true, composed: true }));
     assert.equal(leaked, 0);
+
+    // An observation that fails to load: no button, and the previous card stays hidden.
+    goTo(doc, "999");
+    await sleep(2000);
+    assert.equal(doc.querySelector("fbv-card"), null, "no stale card beside a failed observation");
+    assert.equal(doc.querySelectorAll("fbv-bar").length, 0);
 
     // Modal closed: button gone.
     doc.querySelector(".ObservationModal").remove();

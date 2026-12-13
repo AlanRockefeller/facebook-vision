@@ -18,19 +18,44 @@ async function load() {
   renderPlaces(s.savedPlaces || [], s.groupPlaces || {});
 }
 
+// Only the place lists: unsaved edits in the fields above stay as they are.
+async function loadPlaces() {
+  const s = await store.get(["savedPlaces", "groupPlaces"]);
+  renderPlaces(s.savedPlaces || [], s.groupPlaces || {});
+}
+
+// Remove from what's stored now, not from the list as drawn: a result card may
+// have saved a place since this page was opened.
+async function removeSaved(place) {
+  const { savedPlaces = [] } = await store.get("savedPlaces");
+  const i = savedPlaces.findIndex((p) => p.label === place.label && p.lat === place.lat && p.lng === place.lng);
+  if (i >= 0) {
+    savedPlaces.splice(i, 1);
+    await store.set({ savedPlaces });
+  }
+  loadPlaces();
+}
+
+async function removeGroup(id) {
+  const { groupPlaces = {} } = await store.get("groupPlaces");
+  delete groupPlaces[id];
+  await store.set({ groupPlaces });
+  loadPlaces();
+}
+
+browser.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && (changes.savedPlaces || changes.groupPlaces)) loadPlaces();
+});
+
 function renderPlaces(saved, groups) {
   const ul = $("saved");
   ul.replaceChildren();
   if (!saved.length) ul.append(el("li", "None yet.", { className: "muted" }));
-  saved.forEach((p, i) => {
+  for (const p of saved) {
     const li = el("li", `${p.label} (${p.lat.toFixed(3)}, ${p.lng.toFixed(3)}) `);
-    li.append(el("button", "Remove", { onclick: async () => {
-      saved.splice(i, 1);
-      await store.set({ savedPlaces: saved });
-      load();
-    } }));
+    li.append(el("button", "Remove", { onclick: () => removeSaved(p) }));
     ul.append(li);
-  });
+  }
   const gl = $("groups");
   gl.replaceChildren();
   const ids = Object.keys(groups);
@@ -38,11 +63,7 @@ function renderPlaces(saved, groups) {
   for (const id of ids) {
     const g = groups[id];
     const li = el("li", `${g.name || "group " + id}: ${g.label} `);
-    li.append(el("button", "Remove", { onclick: async () => {
-      delete groups[id];
-      await store.set({ groupPlaces: groups });
-      load();
-    } }));
+    li.append(el("button", "Remove", { onclick: () => removeGroup(id) }));
     gl.append(li);
   }
 }

@@ -41,14 +41,25 @@
       return st;
     }
 
+    // A post without a place of its own takes its group's place, as the group's
+    // setting stands now: changed or removed since, it follows. A place set on the
+    // post itself, or cleared on it, is left alone.
     function applyGroupPlace(st) {
-      if (st.place || st.placeCleared || !st.info.groupId) return;
+      if (st.placeCleared || !st.info.groupId) return;
+      if (st.place && st.place.source !== "group") return;
       const g = prefs.groupPlaces[st.info.groupId];
-      if (g) st.place = { label: g.label, lat: g.lat, lng: g.lng, source: "group" };
+      st.place = g ? { label: g.label, lat: g.lat, lng: g.lng, source: "group" } : null;
     }
 
+    // Callers have already shown "running", so a failure here must not escape:
+    // keep the post as it was last read.
     async function reload(st, expand) {
-      if (site.reload) await site.reload(st, expand);
+      if (!site.reload) return;
+      try {
+        await site.reload(st, expand);
+      } catch (e) {
+        console.warn("Vision: couldn't re-read the post", e);
+      }
     }
 
     // ------------------------------------------------------------ redraw
@@ -71,10 +82,11 @@
 
     async function runVision(st) {
       if (st.vision.status === "running") return;
-      await reload(st, false);
-      applyGroupPlace(st);
       st.vision = { status: "running", data: st.vision.data };
       refresh(st, "vision");
+      await reload(st, false);
+      applyGroupPlace(st);
+      st.visionRerun = false; // this request carries the place and date as they are now
       let r;
       try {
         r = await browser.runtime.sendMessage({
@@ -84,14 +96,21 @@
         r = { ok: false, error: e.message || String(e) };
       }
       st.vision = r && r.ok ? { status: "done", data: r.data } : { status: "error", error: (r && r.error) || "Vision failed.", needsKey: r && r.needsKey };
+      // The place or date changed while this request was out: its answer is for the
+      // old ones, so ask again (same client_ref, so it isn't charged twice).
+      if (st.visionRerun) return runVision(st);
       refresh(st, "vision");
     }
 
     async function runCodex(st) {
       if (st.codex.status === "running") return;
-      st.codex = { status: "running", phase: "Reading the post…", elapsed: null };
+      const run = { status: "running", phase: "Reading the post…", elapsed: null };
+      st.codex = run;
       refresh(st, "codex");
       await reload(st, true);
+      // Cancelled (or replaced) while the post was re-read: don't start Codex.
+      if (st.codex !== run) return;
+      applyGroupPlace(st);
       const port = browser.runtime.connect({ name: "codex" });
       const started = Date.now();
       const timer = setInterval(() => {
@@ -149,7 +168,8 @@
     }
 
     function rerunVisionIfShown(st) {
-      if (st.vision.status === "done" || st.vision.status === "error") runVision(st);
+      if (st.vision.status === "running") st.visionRerun = true;
+      else if (st.vision.status === "done" || st.vision.status === "error") runVision(st);
     }
 
     async function setPlace(st, place, opts) {
@@ -162,6 +182,11 @@
         prefs.groupPlaces = groupPlaces;
         await browser.storage.local.set({ groupPlaces });
         st.place = Object.assign({}, place, { source: "group" });
+        for (const other of posts.values()) {
+          if (other === st || other.info.groupId !== st.info.groupId) continue;
+          applyGroupPlace(other);
+          refresh(other, "meta");
+        }
       }
       if (opts && opts.save && !prefs.savedPlaces.some((p) => p.label === place.label)) {
         const savedPlaces = prefs.savedPlaces.concat([{ label: place.label, lat: place.lat, lng: place.lng }]);
@@ -197,7 +222,7 @@
 
     function setDate(st, date) {
       st.date = date;
-      st.dateFrom = date ? "you" : null;
+      st.dateFrom = "you"; // set or cleared by you: re-reading the post won't change it
       refresh(st, "meta");
       rerunVisionIfShown(st);
     }
@@ -253,7 +278,9 @@
     // The post the open card shows, or null when the card is closed.
     const cardState = () => (card && card.host.isConnected ? card.st : null);
 
-    return { posts, act, refresh, newState, showCard, cardState };
+    const hideCard = () => card && card.hide();
+
+    return { posts, act, refresh, newState, showCard, hideCard, cardState };
   }
 
   function today() {

@@ -36,6 +36,21 @@ HOST_DIR = Path(__file__).resolve().parent
 CONFIG_FILE = HOST_DIR / "host-config.json"  # written by install-host.sh
 DISPATCHERS = Path.home() / ".local/state/omarchy/agent-accounts/bin"
 
+# Codex's tools, all switched off. It needs none of them (the photos are attached
+# and the answer is JSON), and the prompt carries text written by strangers, so it
+# must not run commands, read files, browse, or reach the user's connected apps.
+# The read-only sandbox alone still lets commands read anywhere on the machine.
+# Only the names this Codex knows are passed: an unknown name is a hard error.
+DISABLE_FEATURES = (
+    "shell_tool", "unified_exec", "code_mode_host", "view_image",
+    "browser_use", "browser_use_external", "browser_use_full_cdp_access", "in_app_browser",
+    "computer_use", "apps", "plugins", "remote_plugin", "skill_mcp_dependency_install",
+    "image_generation", "multi_agent", "multi_agent_v2", "hooks", "memories",
+    "tool_suggest", "web_search_request", "web_search_cached",
+)
+# Without these off there is no point running at all.
+MUST_DISABLE = ("shell_tool", "unified_exec")
+
 TIMEOUT_SECONDS = 240
 STATUS_EVERY = 3.0
 MAX_PHOTOS = 8
@@ -241,13 +256,49 @@ Describe visible diagnostic traits and use geography, season, habitat, host or
 
 # ---------------------------------------------------------------- running codex
 
-def build_command(codex: str, folder: Path, images: list[Path], model: str | None, effort: str | None) -> list[str]:
+_features_cache: dict[str, set[str]] = {}
+
+
+def known_features(codex: str, env: dict) -> set[str]:
+    """Feature names this Codex accepts for --disable (from `codex features list`)."""
+    if codex not in _features_cache:
+        try:
+            r = subprocess.run([codex, "features", "list"], env=env, capture_output=True, text=True, timeout=30)
+            lines = r.stdout.splitlines() if r.returncode == 0 else []
+        except (OSError, subprocess.SubprocessError):
+            lines = []
+        names = set()
+        for line in lines:
+            parts = line.split()
+            if len(parts) >= 2 and parts[1] != "removed":
+                names.add(parts[0])
+        _features_cache[codex] = names
+    return _features_cache[codex]
+
+
+def features_to_disable(codex: str, env: dict) -> list[str]:
+    known = known_features(codex, env)
+    missing = [f for f in MUST_DISABLE if f not in known]
+    if missing:
+        raise RuntimeError(
+            "This Codex can't switch off its shell tool, so it won't be run on text from "
+            "other people. Update Codex (`codex features list` should list shell_tool)."
+        )
+    return [f for f in DISABLE_FEATURES if f in known]
+
+
+def build_command(codex: str, folder: Path, images: list[Path], model: str | None, effort: str | None,
+                  disable: list[str] = ()) -> list[str]:
     cmd = [
         codex, "-a", "never", "exec",
         "--ignore-user-config", "--ephemeral", "--skip-git-repo-check",
         "--sandbox", "read-only", "--color", "never",
         # The prompt carries text written by strangers: no web access at all.
         "-c", 'web_search="disabled"',
+    ]
+    for feature in disable:
+        cmd.extend(["--disable", feature])
+    cmd += [
         "--output-schema", str(folder / "schema.json"),
         "--output-last-message", str(folder / "response.json"),
     ]
@@ -261,20 +312,39 @@ def build_command(codex: str, folder: Path, images: list[Path], model: str | Non
     return cmd
 
 
-def kill_group(proc: subprocess.Popen) -> None:
-    if proc.poll() is not None:
+def _group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def kill_group(proc: subprocess.Popen, grace: float = 3.0) -> None:
+    """Stop Codex and everything it started. Codex runs in its own session, so its
+    process group id is its pid. Whether to escalate depends on the group, not the
+    leader: a child can outlive Codex and still hold the pipes."""
+    pgid = proc.pid
+    proc.poll()  # reap an exited leader, so a zombie doesn't count as alive
+    if not _group_alive(pgid):
         return
     try:
-        os.killpg(proc.pid, signal.SIGTERM)
+        os.killpg(pgid, signal.SIGTERM)
     except ProcessLookupError:
         return
+    deadline = time.monotonic() + grace
+    while time.monotonic() < deadline:
+        proc.poll()
+        if not _group_alive(pgid):
+            return
+        time.sleep(0.05)
     try:
-        proc.wait(timeout=3)
-    except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        os.killpg(pgid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    proc.poll()
 
 
 class Cancelled(Exception):
@@ -306,7 +376,7 @@ def run_identify(message: dict, cancel: threading.Event, send, timeout: float = 
             images.append(path)
         (folder / "schema.json").write_text(json.dumps(RESPONSE_SCHEMA), encoding="utf-8")
         prompt = build_prompt(context, len(images))
-        cmd = build_command(codex, folder, images, model, effort)
+        cmd = build_command(codex, folder, images, model, effort, features_to_disable(codex, env))
 
         proc = subprocess.Popen(
             cmd, cwd=work, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,

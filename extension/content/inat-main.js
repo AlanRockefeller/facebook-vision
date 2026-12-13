@@ -15,6 +15,9 @@
   // that flashes by: load one only after it has been open this long.
   const SETTLE_MS = 800;
   let seen = { id: null, at: 0 };
+  // The card was open when Identify moved on to an observation we hadn't loaded:
+  // it's hidden while that loads, and comes back on the new observation.
+  let followCard = false;
 
   const core = window.FBVCore.makeCore({
     // Identify's modal takes focus back from anything outside it, so the card's
@@ -65,10 +68,19 @@
 
   function scan() {
     current = Inat.currentObservation(document, location);
-    if (!current) return removeBar();
+    if (!current) {
+      followCard = false;
+      return removeBar();
+    }
     const st = posts.get(`inat:${current.id}`);
     if (!st) {
       removeBar(); // never leave the previous observation's button up
+      // Nor its card: its result and Copy comment would sit beside the wrong
+      // observation while this one loads, or for good if it fails to load.
+      if (core.cardState()) {
+        core.hideCard();
+        followCard = true;
+      }
       if (seen.id !== current.id) {
         seen = { id: current.id, at: Date.now() };
         setTimeout(schedule, SETTLE_MS + 50);
@@ -85,7 +97,8 @@
     }
     // Next/previous in Identify: an open card follows to the new observation.
     const cardSt = core.cardState();
-    if (cardSt && cardSt !== st) core.showCard(st);
+    if (followCard || (cardSt && cardSt !== st)) core.showCard(st);
+    followCard = false;
   }
 
   let pending = false;

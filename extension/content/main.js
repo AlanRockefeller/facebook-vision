@@ -14,7 +14,9 @@
     if (info.photos.length) {
       info.postId = st.id;
       st.info = info;
-      if (info.date && (!st.date || st.dateFrom === "today")) {
+      // The post's date replaces the "today" fallback, or fills an empty date,
+      // but never a date you set or cleared on the card.
+      if (info.date && (st.dateFrom === "today" || (!st.date && st.dateFrom !== "you"))) {
         st.date = info.date;
         st.dateFrom = "post";
       }

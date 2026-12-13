@@ -150,6 +150,7 @@
       if (art === unit || !isCommentArticle(art)) continue;
       const parts = [];
       for (const d of art.querySelectorAll('div[dir="auto"], span[dir="auto"]')) {
+        if (d.closest('[role="article"]') !== art) continue; // a reply's text: it's listed on its own
         if (d.parentElement && d.parentElement.closest('[dir="auto"]') && art.contains(d.parentElement.closest('[dir="auto"]'))) continue;
         const t = cleanText(d.textContent);
         if (t) parts.push(t);
@@ -236,22 +237,28 @@
       [/[?&]multi_permalinks=(\d+)/, ""],
       [/[?&]set=(?:pcb|gm)\.(\d+)/, ""],
     ];
+    // The post's own links (its timestamp, its photos) come first. Links in the
+    // message text may point at other posts, so they're only a fallback.
+    const msg = messageEl(unit);
     const hrefs = [];
+    const quoted = [];
     for (const a of unit.querySelectorAll("a[href]")) {
       const art = a.closest('[role="article"]');
       if (art && art !== unit && isCommentArticle(art)) continue;
       const href = a.getAttribute("href");
       if (/comment_id=/.test(href)) continue;
-      hrefs.push(href);
+      (msg && msg.contains(a) ? quoted : hrefs).push(href);
     }
     // The page URL names this post only when the post is the page (or the popup):
     // a feed under ?multi_permalinks= or behind a photo viewer has many posts.
     const role = unit.getAttribute("role");
     if ((role === "main" || role === "dialog") && isPermalinkUrl(loc)) hrefs.unshift((loc.pathname || "") + (loc.search || ""));
-    for (const [re] of tries) {
-      for (const h of hrefs) {
-        const m = re.exec(h);
-        if (m) return m[1];
+    for (const list of [hrefs, quoted]) {
+      for (const [re] of tries) {
+        for (const h of list) {
+          const m = re.exec(h);
+          if (m) return m[1];
+        }
       }
     }
     for (const h of hrefs) {
@@ -271,6 +278,13 @@
   const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
   const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 
+  // Calendar days, not 24-hour steps: a day across a daylight-saving change isn't 24 h.
+  function daysBefore(now, n) {
+    const d = new Date(now.getTime());
+    d.setDate(d.getDate() - n);
+    return d;
+  }
+
   function ymd(d) {
     const p = (n) => String(n).padStart(2, "0");
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
@@ -288,15 +302,15 @@
     if (m) {
       const n = Number(m[1]);
       const unit = m[2][0];
-      const ms = { m: 60e3, h: 3600e3, d: 86400e3, w: 7 * 86400e3 }[unit];
-      return ymd(new Date(now.getTime() - n * ms));
+      if (unit === "m" || unit === "h") return ymd(new Date(now.getTime() - n * (unit === "m" ? 60e3 : 3600e3)));
+      return ymd(daysBefore(now, unit === "w" ? 7 * n : n));
     }
-    if (/^yesterday\b/.test(t)) return ymd(new Date(now.getTime() - 86400e3));
+    if (/^yesterday\b/.test(t)) return ymd(daysBefore(now, 1));
     m = /^(sunday|monday|tuesday|wednesday|thursday|friday|saturday) at\b/.exec(t);
     if (m) {
       let back = (now.getDay() - DAYS.indexOf(m[1]) + 7) % 7;
       if (back === 0) back = 7;
-      return ymd(new Date(now.getTime() - back * 86400e3));
+      return ymd(daysBefore(now, back));
     }
     const mon = "(" + MONTHS.join("|") + ")";
     let day, month, year;
@@ -323,6 +337,8 @@
       cands.push(a.getAttribute("aria-label"), a.textContent);
     }
     for (const el of unit.querySelectorAll("abbr[data-utime]")) {
+      const art = el.closest('[role="article"]');
+      if (art && art !== unit && isCommentArticle(art)) continue;
       const s = Number(el.getAttribute("data-utime"));
       if (s) return ymd(new Date(s * 1000));
     }
