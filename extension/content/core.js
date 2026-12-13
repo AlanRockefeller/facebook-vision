@@ -101,6 +101,7 @@
       applyGroupPlace(st);
       refresh(st, "meta"); // the re-read may have brought a date or more photos
       st.visionRerun = false; // this request carries the place and date as they are now
+      st.visionAsked = askedFor(st);
       let r;
       try {
         r = await browser.runtime.sendMessage({
@@ -126,6 +127,9 @@
       if (st.codex !== run) return;
       syncGroupPlace(st);
       refresh(st, "meta");
+      // The re-read can move the place or date (an iNat observation edited since it
+      // was opened): a Vision answer for the old ones is asked again.
+      if (askedFor(st) !== st.visionAsked) rerunVisionIfShown(st);
       const port = browser.runtime.connect({ name: "codex" });
       const started = Date.now();
       const timer = setInterval(() => {
@@ -180,6 +184,11 @@
         }
       }
       refresh(st, "codex");
+    }
+
+    // The place and date a Vision request carries.
+    function askedFor(st) {
+      return JSON.stringify([st.place ? [st.place.lat, st.place.lng] : null, st.date || null]);
     }
 
     function rerunVisionIfShown(st) {

@@ -172,3 +172,63 @@ test("a group place changed outside the page (settings, another tab) reaches pos
   assert.equal(b.place.label, "Sonoma");
   assert.equal(vision[2].msg.place.label, "Sonoma");
 });
+
+// A site whose re-read moves the post's place (an iNat observation edited while
+// it's open). Codex's re-read (expand) is slower than Vision's.
+function movingSite() {
+  const now = { place: null, date: "2026-12-01" };
+  const reload = (st, expand) => new Promise((r) => setTimeout(() => {
+    st.place = now.place;
+    st.date = now.date;
+    r();
+  }, expand ? 30 : 5));
+  return { now, site: { reload } };
+}
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test("Codex's re-read moving the place or date re-runs the Vision answer shown", async () => {
+  const { now, site } = movingSite();
+  const { w, core, st, vision } = setup(site);
+  try {
+    core.act.runVision(st);
+    await wait(10);
+    vision[0].resolve({ ok: true, data: { answer: "for no place" } });
+    await tick();
+    assert.equal(st.vision.status, "done");
+
+    now.place = { label: "Santa Cruz", lat: 37, lng: -122 };
+    now.date = "2026-11-30";
+    core.act.runCodex(st);
+    await wait(50);
+    assert.equal(vision.length, 2, "Vision asked again");
+    assert.deepEqual([vision[1].msg.place.lat, vision[1].msg.date], [37, "2026-11-30"]);
+    assert.equal(st.vision.status, "running", "the old answer isn't left beside the new place");
+  } finally {
+    w.close(); // Codex's elapsed-time timer would keep the test running
+  }
+});
+
+test("Vision's own re-read moving the place doesn't make Codex ask Vision twice", async () => {
+  const { now, site } = movingSite();
+  const { w, core, st, vision } = setup(site);
+  try {
+    core.act.runVision(st);
+    await wait(10);
+    vision[0].resolve({ ok: true, data: { answer: "for no place" } });
+    await tick();
+
+    now.place = { label: "Santa Cruz", lat: 37, lng: -122 };
+    core.act.runCodex(st); // its re-read lands after Vision's
+    core.act.runVision(st); // re-reads quickly and asks with the new place
+    await wait(50);
+    assert.equal(vision.length, 2);
+    assert.equal(vision[1].msg.place.lat, 37);
+    vision[1].resolve({ ok: true, data: { answer: "for Santa Cruz" } });
+    await tick();
+    await tick();
+    assert.equal(vision.length, 2, "no third request");
+    assert.equal(st.vision.status, "done");
+  } finally {
+    w.close();
+  }
+});

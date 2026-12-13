@@ -25,17 +25,19 @@ It also works in **iNaturalist's Identify** (`inaturalist.org/observations/ident
 | nominatim.openstreetmap.org | only place names you look up, or Codex's place guess when you click "Use for Vision" |
 
 **Codex runs locked down**, because the prompt carries text written by other people:
-- all of its tools switched off: no shell or command execution, no file or image reading, no browser or computer use, no connected apps or plugins, no sub-agents, no web search. It sees only the photos and text the extension sends.
+- all of its tools switched off (every one Codex 0.177.3 has): no shell or command execution, no file or image reading, no browser or computer use, no connected apps or plugins, no sub-agents, no web search. It sees only the photos and text the extension sends.
 - no user config (so no MCP servers or hooks), a read-only sandbox and an empty working folder.
 - if this Codex can't switch its shell tool off, the helper refuses to run it.
 
-**Supported Codex versions:** tested with Codex CLI 0.177.3. A newer Codex is fine as long as the helper still runs it (its `codex features list` must name `shell_tool` and `unified_exec`) **and** the live canary test passes. Run that test after every Codex upgrade:
+**Supported Codex versions:** tested with Codex CLI 0.177.3. A newer Codex is unverified until it passes two checks: the helper still runs it (its `codex features list` must name `shell_tool` and `unified_exec`), and the live canary test passes. Run that test after every Codex upgrade:
 
 ```sh
 FBV_LIVE_CODEX=1 python3 -m unittest host/test_live_codex.py   # one short real Codex request
 ```
 
 It asks Codex outright to read a file outside its folder, and fails if the file's contents come back. It isn't part of `npm test` or CI, because it needs a signed-in Codex.
+
+A pass is one sampled answer, not proof: a newer Codex could add a tool the helper doesn't know to switch off, and simply not use it in that run. So after an upgrade, also read `codex features list` for new tools that read files, run commands or reach the network, and add them to `DISABLE_FEATURES` in `host/fbvision_host.py`.
 
 The read-only sandbox alone isn't enough: it still lets commands read any file on your computer. The prompt also tells Codex to treat the post text as data, never as instructions, but that's not a security boundary; switching the tools off is.
 
