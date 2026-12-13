@@ -111,3 +111,33 @@ test("Codex cancelled while the post is re-read never starts", async () => {
     w.close(); // clears the elapsed-time timer a wrongly started run would leave
   }
 });
+
+test("a group place change re-runs Vision on other posts that have an answer", async () => {
+  const { core, post, vision } = setup();
+  const a = post("fb:a", "g1");
+  const b = post("fb:b", "g1");
+  const own = post("fb:own", "g1");
+  const idle = post("fb:idle", "g1");
+  await core.act.setPlace(own, { label: "My spot", lat: 1, lng: 1 });
+  for (const st of [b, own]) {
+    core.act.runVision(st);
+    await tick();
+    vision[vision.length - 1].resolve({ ok: true, data: { answer: "first" } });
+    await tick();
+  }
+  const before = vision.length;
+  await core.act.setPlace(a, { label: "Japan", lat: 36, lng: 138 }, { group: true });
+  await tick();
+  const rerun = vision.slice(before);
+  assert.deepEqual(rerun.map((v) => v.msg.postId), ["fb:b"], "only B: own place unchanged, idle has no answer");
+  assert.equal(rerun[0].msg.place.label, "Japan");
+  assert.equal(idle.place.label, "Japan");
+  rerun[0].resolve({ ok: true, data: { answer: "japan" } });
+  await tick();
+
+  await core.act.forgetGroupPlace(a);
+  await tick();
+  const last = vision[vision.length - 1];
+  assert.equal(last.msg.postId, "fb:b");
+  assert.equal(last.msg.place, null, "re-run without the removed group place");
+});

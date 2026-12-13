@@ -182,11 +182,7 @@
         prefs.groupPlaces = groupPlaces;
         await browser.storage.local.set({ groupPlaces });
         st.place = Object.assign({}, place, { source: "group" });
-        for (const other of posts.values()) {
-          if (other === st || other.info.groupId !== st.info.groupId) continue;
-          applyGroupPlace(other);
-          refresh(other, "meta");
-        }
+        followGroup(st.info.groupId, st);
       }
       if (opts && opts.save && !prefs.savedPlaces.some((p) => p.label === place.label)) {
         const savedPlaces = prefs.savedPlaces.concat([{ label: place.label, lat: place.lat, lng: place.lng }]);
@@ -211,13 +207,22 @@
       delete groupPlaces[st.info.groupId];
       prefs.groupPlaces = groupPlaces;
       await browser.storage.local.set({ groupPlaces });
+      followGroup(st.info.groupId, null);
+    }
+
+    // The group's place changed or went: every other post using it moves with it,
+    // and a Vision answer for the old place is asked again (a running one queues).
+    function followGroup(groupId, except) {
+      const key = (p) => (p ? `${p.lat},${p.lng}` : "");
       for (const other of posts.values()) {
-        if (other.info.groupId === st.info.groupId && other.place && other.place.source === "group") {
-          other.place = null;
-          refresh(other, "meta");
-        }
+        if (other === except || other.info.groupId !== groupId) continue;
+        const before = key(other.place);
+        applyGroupPlace(other);
+        if (key(other.place) === before) continue;
+        refresh(other, "meta");
+        refresh(other, "codex");
+        rerunVisionIfShown(other);
       }
-      rerunVisionIfShown(st);
     }
 
     function setDate(st, date) {
