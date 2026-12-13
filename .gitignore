@@ -1,0 +1,9 @@
+node_modules/
+web-ext-artifacts/
+tests/fixtures/
+host/host-config.json
+.amo-credentials
+.env
+__pycache__/
+.amo-upload-uuid
+*.xpi
