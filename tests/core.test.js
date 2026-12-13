@@ -9,11 +9,14 @@ const { JSDOM } = require("jsdom");
 const CORE = fs.readFileSync(path.join(__dirname, "../extension/content/core.js"), "utf8");
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
-function setup(site) {
+function setup(site, stored) {
   const w = new JSDOM("<!DOCTYPE html><body></body>", { url: "https://www.facebook.com/", runScripts: "outside-only" }).window;
   const vision = []; // { msg, resolve } per Vision request
   w.browser = {
-    storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener() {} } },
+    storage: {
+      local: { get: async () => structuredClone(stored || {}), set: async () => {} },
+      onChanged: { addListener: (f) => storageListeners.push(f) },
+    },
     runtime: {
       sendMessage: (m) => (m.type === "vision" ? new Promise((resolve) => vision.push({ msg: m, resolve })) : Promise.resolve()),
       connect: () => {
@@ -23,11 +26,13 @@ function setup(site) {
     },
   };
   const connects = [];
+  const storageListeners = [];
   w.eval(CORE);
   const core = w.FBVCore.makeCore(site || {});
   const post = (id, groupId) => core.newState({ postId: id, photos: ["https://scontent.fbcdn.net/a.jpg"], date: "2026-12-01", text: "", comments: [], groupId: groupId || "" }, null);
   const st = post("fb:1");
-  return { w, core, st, vision, connects, post };
+  const storageChanged = (changes) => storageListeners.forEach((f) => f(changes, "local"));
+  return { w, core, st, vision, connects, post, storageChanged };
 }
 
 test("a date changed while Vision runs is sent in a second request, and only its answer is kept", async () => {
@@ -140,4 +145,30 @@ test("a group place change re-runs Vision on other posts that have an answer", a
   const last = vision[vision.length - 1];
   assert.equal(last.msg.postId, "fb:b");
   assert.equal(last.msg.place, null, "re-run without the removed group place");
+});
+
+test("a group place changed outside the page (settings, another tab) reaches posts already shown", async () => {
+  const marin = { label: "Marin", lat: 38, lng: -122.6, name: "Marin fungi" };
+  const { core, post, vision, storageChanged } = setup({}, { groupPlaces: { g1: marin } });
+  await tick();
+  const b = post("fb:b", "g1");
+  assert.equal(b.place.label, "Marin");
+  core.act.runVision(b);
+  await tick();
+  vision[0].resolve({ ok: true, data: { answer: "marin" } });
+  await tick();
+
+  storageChanged({ groupPlaces: { oldValue: { g1: marin }, newValue: {} } }); // removed in settings
+  await tick();
+  assert.equal(b.place, null);
+  assert.equal(vision.length, 2, "Vision asked again");
+  assert.equal(vision[1].msg.place, null);
+  vision[1].resolve({ ok: true, data: { answer: "none" } });
+  await tick();
+
+  const sonoma = { label: "Sonoma", lat: 38.4, lng: -122.7, name: "Marin fungi" };
+  storageChanged({ groupPlaces: { oldValue: {}, newValue: { g1: sonoma } } }); // set in another tab
+  await tick();
+  assert.equal(b.place.label, "Sonoma");
+  assert.equal(vision[2].msg.place.label, "Sonoma");
 });

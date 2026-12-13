@@ -29,6 +29,14 @@ It also works in **iNaturalist's Identify** (`inaturalist.org/observations/ident
 - no user config (so no MCP servers or hooks), a read-only sandbox and an empty working folder.
 - if this Codex can't switch its shell tool off, the helper refuses to run it.
 
+**Supported Codex versions:** tested with Codex CLI 0.177.3. A newer Codex is fine as long as the helper still runs it (its `codex features list` must name `shell_tool` and `unified_exec`) **and** the live canary test passes. Run that test after every Codex upgrade:
+
+```sh
+FBV_LIVE_CODEX=1 python3 -m unittest host/test_live_codex.py   # one short real Codex request
+```
+
+It asks Codex outright to read a file outside its folder, and fails if the file's contents come back. It isn't part of `npm test` or CI, because it needs a signed-in Codex.
+
 The read-only sandbox alone isn't enough: it still lets commands read any file on your computer. The prompt also tells Codex to treat the post text as data, never as instructions, but that's not a security boundary; switching the tools off is.
 
 **Place for Vision:**
@@ -50,6 +58,7 @@ The read-only sandbox alone isn't enough: it still lets commands read any file o
 - **What's read:** the public API (`api.inaturalist.org/v1/observations/<id>`, no cookies) gives the photos, the observed date, the public coordinates, the notes, observation fields, current IDs and comments.
   - It's called once an observation has been open for about a second, so arrowing quickly past observations doesn't call it.
   - Each answer is cached for 10 minutes.
+  - Every Vision or Codex run reads it again (from that cache while it's fresh), so IDs, comments and photos added while you work in Identify are included. A place or date you changed on the card is kept.
 - **Vision** gets the `large` photos (1024 px), the public coordinates and the observed date. This differs from Facebook, where Vision gets no place unless you set one, because the observation's own location is real data.
   - Obscured locations are marked "obscured" on the card. They're still close enough for Vision's regional check.
   - Clear the place on the card to send photos only.

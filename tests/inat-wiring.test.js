@@ -12,7 +12,8 @@ const SCRIPTS = ["lib/inat.js", "lib/vision-view.js", "content/ui.js", "content/
 const OBS = JSON.parse(fs.readFileSync(path.join(__dirname, "data/inat-observation.json"), "utf8"));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function setup() {
+function setup(obs) {
+  obs = obs || { current: OBS };
   const html = fs.readFileSync(path.join(__dirname, "data/inat-identify.html"), "utf8");
   const dom = new JSDOM(html, { url: "https://www.inaturalist.org/observations/identify", runScripts: "outside-only" });
   const w = dom.window;
@@ -23,7 +24,7 @@ function setup() {
       sendMessage: async (m) => {
         sent.push(m);
         if (m.type === "inatObservation" && m.id === "999") return { ok: false, error: "fake load failure" };
-        if (m.type === "inatObservation") return { ok: true, info: Inat.observationInfo(Object.assign({}, OBS, { id: Number(m.id) })) };
+        if (m.type === "inatObservation") return { ok: true, info: Inat.observationInfo(Object.assign({}, obs.current, { id: Number(m.id) })) };
         if (m.type === "vision") return { ok: false, error: "fake vision" };
         return undefined;
       },
@@ -74,11 +75,14 @@ test("Identify: button in the modal header, card inside the modal, follows next/
     assert.match(card.shadowRoot.textContent, /Observation 7654321/, "card followed");
     assert.match(card.shadowRoot.textContent, /Not run yet/);
 
-    // Back to the first: its earlier result is still there, no second API fetch.
+    // Back to the first: its earlier result is still there, and going back doesn't
+    // fetch it again (only a Vision or Codex run re-reads it).
+    const fetches = () => sent.filter((m) => m.type === "inatObservation" && m.id === "1234567").length;
+    const before = fetches();
     goTo(doc, "1234567");
     await sleep(2000);
     assert.match(card.shadowRoot.textContent, /fake vision/);
-    assert.equal(sent.filter((m) => m.type === "inatObservation" && m.id === "1234567").length, 1);
+    assert.equal(fetches(), before);
 
     // Typing in the card must not reach iNat's keyboard shortcuts on document.
     let leaked = 0;
@@ -96,6 +100,30 @@ test("Identify: button in the modal header, card inside the modal, follows next/
     doc.querySelector(".ObservationModal").remove();
     await sleep(400);
     assert.equal(doc.querySelectorAll("fbv-bar").length, 0);
+  } finally {
+    w.close();
+  }
+});
+
+test("each run re-reads the observation, so changes made since it was opened are sent", async () => {
+  const obs = { current: OBS };
+  const { w, doc, sent } = setup(obs);
+  try {
+    await sleep(2000);
+    const vision = () => doc.querySelector("fbv-bar").shadowRoot.querySelector("button");
+    vision().click();
+    await sleep(50);
+    const first = sent.filter((m) => m.type === "vision")[0];
+    assert.match(first.photos[0], /photos\/11\//);
+
+    // Someone adds a photo first in line while the observation is open.
+    obs.current = Object.assign({}, OBS, { photos: [{ id: 99, url: "https://inaturalist-open-data.s3.amazonaws.com/photos/99/square.jpg" }].concat(OBS.photos) });
+    vision().click(); // Vision failed (fake), so clicking runs it again
+    await sleep(50);
+    const second = sent.filter((m) => m.type === "vision")[1];
+    assert.ok(second, "second run");
+    assert.match(second.photos[0], /photos\/99\//, "the new photo is sent");
+    assert.deepEqual([second.place.lat, second.place.lng], [37.0412, -122.0631], "place kept");
   } finally {
     w.close();
   }

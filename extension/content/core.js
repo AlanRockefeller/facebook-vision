@@ -11,12 +11,23 @@
     const posts = new Map(); // postId -> state
     let prefs = { groupPlaces: {}, savedPlaces: [] };
 
+    // Group places can change outside this page (the settings page, another tab):
+    // posts already shown follow, as they do for a change made on a card here.
+    function setGroupPlaces(next) {
+      const before = prefs.groupPlaces;
+      prefs.groupPlaces = next || {};
+      for (const id of new Set([...Object.keys(before), ...Object.keys(prefs.groupPlaces)])) {
+        if (JSON.stringify(before[id]) !== JSON.stringify(prefs.groupPlaces[id])) followGroup(id, null);
+      }
+    }
+
     browser.storage.local.get(["groupPlaces", "savedPlaces"]).then((r) => {
-      prefs = { groupPlaces: r.groupPlaces || {}, savedPlaces: r.savedPlaces || [] };
+      prefs.savedPlaces = r.savedPlaces || [];
+      setGroupPlaces(r.groupPlaces);
     });
     browser.storage.onChanged.addListener((changes, area) => {
       if (area !== "local") return;
-      if (changes.groupPlaces) prefs.groupPlaces = changes.groupPlaces.newValue || {};
+      if (changes.groupPlaces) setGroupPlaces(changes.groupPlaces.newValue);
       if (changes.savedPlaces) prefs.savedPlaces = changes.savedPlaces.newValue || [];
     });
 
@@ -86,6 +97,7 @@
       refresh(st, "vision");
       await reload(st, false);
       applyGroupPlace(st);
+      refresh(st, "meta"); // the re-read may have brought a date or more photos
       st.visionRerun = false; // this request carries the place and date as they are now
       let r;
       try {
@@ -111,6 +123,7 @@
       // Cancelled (or replaced) while the post was re-read: don't start Codex.
       if (st.codex !== run) return;
       applyGroupPlace(st);
+      refresh(st, "meta");
       const port = browser.runtime.connect({ name: "codex" });
       const started = Date.now();
       const timer = setInterval(() => {
@@ -213,16 +226,21 @@
     // The group's place changed or went: every other post using it moves with it,
     // and a Vision answer for the old place is asked again (a running one queues).
     function followGroup(groupId, except) {
-      const key = (p) => (p ? `${p.lat},${p.lng}` : "");
       for (const other of posts.values()) {
-        if (other === except || other.info.groupId !== groupId) continue;
-        const before = key(other.place);
-        applyGroupPlace(other);
-        if (key(other.place) === before) continue;
-        refresh(other, "meta");
-        refresh(other, "codex");
-        rerunVisionIfShown(other);
+        if (other !== except && other.info.groupId === groupId) syncGroupPlace(other);
       }
+    }
+
+    // Apply the group's current place to one post; if that changes its place,
+    // redraw it and ask Vision again.
+    function syncGroupPlace(st) {
+      const key = (p) => (p ? `${p.lat},${p.lng}` : "");
+      const before = key(st.place);
+      applyGroupPlace(st);
+      if (key(st.place) === before) return;
+      refresh(st, "meta");
+      refresh(st, "codex");
+      rerunVisionIfShown(st);
     }
 
     function setDate(st, date) {
@@ -261,7 +279,7 @@
     }
 
     function clickTool(st, tool) {
-      applyGroupPlace(st); // the group may have got a place since this post was decorated
+      syncGroupPlace(st); // the group's place may have changed since this post was decorated
       showCard(st);
       const t = st[tool];
       if (t.status === "idle" || t.status === "error") (tool === "vision" ? runVision : runCodex)(st);
