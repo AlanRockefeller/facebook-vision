@@ -1,0 +1,250 @@
+// The shared per-post actions in content/core.js, with a fake `browser` whose
+// Vision answers we release by hand.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { JSDOM } = require("jsdom");
+
+const EXT = path.join(__dirname, "../extension");
+const SCRIPTS = ["lib/vision-view.js", "content/ui.js", "content/core.js"].map((f) => fs.readFileSync(path.join(EXT, f), "utf8"));
+const ANSWER = JSON.parse(fs.readFileSync(path.join(__dirname, "data/vision-answer.json"), "utf8"));
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+function setup(site, stored) {
+  const w = new JSDOM("<!DOCTYPE html><body></body>", { url: "https://www.facebook.com/", runScripts: "outside-only" }).window;
+  const vision = []; // { msg, resolve } per Vision request
+  w.browser = {
+    storage: {
+      local: { get: async () => structuredClone(stored || {}), set: async () => {} },
+      onChanged: { addListener: (f) => storageListeners.push(f) },
+    },
+    runtime: {
+      sendMessage: (m) => (m.type === "vision" ? new Promise((resolve) => vision.push({ msg: m, resolve })) : Promise.resolve()),
+      connect: () => {
+        connects.push(1);
+        return { onMessage: { addListener() {} }, onDisconnect: { addListener() {} }, postMessage() {}, disconnect() {} };
+      },
+    },
+  };
+  const connects = [];
+  const storageListeners = [];
+  for (const src of SCRIPTS) w.eval(src);
+  const core = w.FBVCore.makeCore(site || {});
+  const post = (id, groupId) => core.newState({ postId: id, photos: ["https://scontent.fbcdn.net/a.jpg"], date: "2026-12-01", text: "", comments: [], groupId: groupId || "" }, null);
+  const st = post("fb:1");
+  const storageChanged = (changes) => storageListeners.forEach((f) => f(changes, "local"));
+  return { w, core, st, vision, connects, post, storageChanged };
+}
+
+test("a date changed while Vision runs is sent in a second request, and only its answer is kept", async () => {
+  const { core, st, vision } = setup();
+  core.act.runVision(st);
+  await tick();
+  assert.equal(vision.length, 1);
+  assert.equal(vision[0].msg.date, "2026-12-01");
+
+  core.act.setDate(st, "2026-11-20");
+  assert.equal(vision.length, 1, "no second request while the first is out");
+  vision[0].resolve({ ok: true, data: { answer: "old" } });
+  await tick();
+  await tick();
+  assert.equal(vision.length, 2, "re-run after the first answer");
+  assert.equal(vision[1].msg.date, "2026-11-20");
+  assert.equal(vision[1].msg.postId, "fb:1", "same client_ref, so not charged twice");
+  assert.equal(st.vision.status, "running", "the stale answer isn't shown as done");
+
+  vision[1].resolve({ ok: true, data: { answer: "new" } });
+  await tick();
+  assert.equal(st.vision.status, "done");
+  assert.equal(st.vision.data.answer, "new");
+});
+
+test("a place cleared while Vision runs is re-run without the place", async () => {
+  const { core, st, vision } = setup();
+  await core.act.setPlace(st, { label: "Santa Cruz", lat: 36.97, lng: -122.03 });
+  core.act.runVision(st);
+  await tick();
+  assert.equal(vision[0].msg.place.label, "Santa Cruz");
+  core.act.clearPlace(st);
+  vision[0].resolve({ ok: true, data: { answer: "with place" } });
+  await tick();
+  await tick();
+  assert.equal(vision.length, 2);
+  assert.equal(vision[1].msg.place, null);
+});
+
+test("clicking Vision twice quickly sends one request", async () => {
+  const { core, st, vision } = setup();
+  core.act.runVision(st);
+  core.act.runVision(st);
+  await tick();
+  assert.equal(vision.length, 1);
+});
+
+test("posts using their group's place follow when it changes or is removed", async () => {
+  const { core, post } = setup();
+  const a = post("fb:a", "g1");
+  const b = post("fb:b", "g1");
+  const own = post("fb:own", "g1");
+  await core.act.setPlace(own, { label: "My spot", lat: 1, lng: 1 });
+  await core.act.setPlace(a, { label: "Marin", lat: 38, lng: -122.6 }, { group: true });
+  assert.equal(b.place.label, "Marin", "another post in the group takes it");
+  assert.equal(own.place.label, "My spot", "a post's own place is kept");
+
+  await core.act.setPlace(a, { label: "Sonoma", lat: 38.4, lng: -122.7 }, { group: true });
+  assert.equal(b.place.label, "Sonoma", "and follows a change");
+  assert.equal(own.place.label, "My spot");
+
+  core.act.clearPlace(b);
+  await core.act.setPlace(a, { label: "Napa", lat: 38.3, lng: -122.3 }, { group: true });
+  assert.equal(b.place, null, "a place cleared on the post stays cleared");
+
+  await core.act.forgetGroupPlace(a);
+  const c = post("fb:c", "g1");
+  assert.equal(c.place, null, "no group place left");
+  assert.equal(own.place.label, "My spot");
+});
+
+test("Codex cancelled while the post is re-read never starts", async () => {
+  const { w, core, st, connects } = setup({ reload: () => new Promise((r) => setTimeout(r, 30)) });
+  try {
+    core.act.runCodex(st);
+    core.act.cancelCodex(st);
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(connects.length, 0, "no connection to the helper");
+    assert.equal(st.codex.status, "idle");
+  } finally {
+    w.close(); // clears the elapsed-time timer a wrongly started run would leave
+  }
+});
+
+test("a group place change re-runs Vision on other posts that have an answer", async () => {
+  const { core, post, vision } = setup();
+  const a = post("fb:a", "g1");
+  const b = post("fb:b", "g1");
+  const own = post("fb:own", "g1");
+  const idle = post("fb:idle", "g1");
+  await core.act.setPlace(own, { label: "My spot", lat: 1, lng: 1 });
+  for (const st of [b, own]) {
+    core.act.runVision(st);
+    await tick();
+    vision[vision.length - 1].resolve({ ok: true, data: { answer: "first" } });
+    await tick();
+  }
+  const before = vision.length;
+  await core.act.setPlace(a, { label: "Japan", lat: 36, lng: 138 }, { group: true });
+  await tick();
+  const rerun = vision.slice(before);
+  assert.deepEqual(rerun.map((v) => v.msg.postId), ["fb:b"], "only B: own place unchanged, idle has no answer");
+  assert.equal(rerun[0].msg.place.label, "Japan");
+  assert.equal(idle.place.label, "Japan");
+  rerun[0].resolve({ ok: true, data: { answer: "japan" } });
+  await tick();
+
+  await core.act.forgetGroupPlace(a);
+  await tick();
+  const last = vision[vision.length - 1];
+  assert.equal(last.msg.postId, "fb:b");
+  assert.equal(last.msg.place, null, "re-run without the removed group place");
+});
+
+test("a group place changed outside the page (settings, another tab) reaches posts already shown", async () => {
+  const marin = { label: "Marin", lat: 38, lng: -122.6, name: "Marin fungi" };
+  const { core, post, vision, storageChanged } = setup({}, { groupPlaces: { g1: marin } });
+  await tick();
+  const b = post("fb:b", "g1");
+  assert.equal(b.place.label, "Marin");
+  core.act.runVision(b);
+  await tick();
+  vision[0].resolve({ ok: true, data: { answer: "marin" } });
+  await tick();
+
+  storageChanged({ groupPlaces: { oldValue: { g1: marin }, newValue: {} } }); // removed in settings
+  await tick();
+  assert.equal(b.place, null);
+  assert.equal(vision.length, 2, "Vision asked again");
+  assert.equal(vision[1].msg.place, null);
+  vision[1].resolve({ ok: true, data: { answer: "none" } });
+  await tick();
+
+  const sonoma = { label: "Sonoma", lat: 38.4, lng: -122.7, name: "Marin fungi" };
+  storageChanged({ groupPlaces: { oldValue: {}, newValue: { g1: sonoma } } }); // set in another tab
+  await tick();
+  assert.equal(b.place.label, "Sonoma");
+  assert.equal(vision[2].msg.place.label, "Sonoma");
+});
+
+// A site whose re-read moves the post's place (an iNat observation edited while
+// it's open). Codex's re-read (expand) is slower than Vision's.
+function movingSite() {
+  const now = { place: null, date: "2026-12-01" };
+  const reload = (st, expand) => new Promise((r) => setTimeout(() => {
+    st.place = now.place;
+    st.date = now.date;
+    r();
+  }, expand ? 30 : 5));
+  return { now, site: { reload } };
+}
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test("Codex's re-read moving the place or date re-runs the Vision answer shown", async () => {
+  const { now, site } = movingSite();
+  const { w, core, st, vision } = setup(site);
+  try {
+    core.act.clickTool(st, "vision"); // opens the card and runs Vision
+    await wait(10);
+    vision[0].resolve({ ok: true, data: ANSWER });
+    await tick();
+    assert.equal(st.vision.status, "done");
+    const vsec = () => [...w.document.querySelector("fbv-card").shadowRoot.querySelectorAll(".sec")].find((s) => /MycoMap Vision/.test(s.textContent));
+    assert.match(vsec().textContent, /Panaeolus/);
+    assert.equal(vsec().querySelector(".prev"), null, "a finished answer isn't marked old");
+
+    now.place = { label: "Santa Cruz", lat: 37, lng: -122 };
+    now.date = "2026-11-30";
+    core.act.runCodex(st);
+    await wait(50);
+    assert.equal(vision.length, 2, "Vision asked again");
+    assert.deepEqual([vision[1].msg.place.lat, vision[1].msg.date], [37, "2026-11-30"]);
+    assert.equal(st.vision.status, "running");
+    // The card keeps the old answer until the new one comes, marked as the previous one.
+    const note = vsec().querySelector(".prev");
+    assert.ok(note, "the old answer is marked as the previous one");
+    assert.match(note.textContent, /previous/);
+    const answer = vsec().querySelector(".answer");
+    assert.ok(note.compareDocumentPosition(answer) & w.Node.DOCUMENT_POSITION_FOLLOWING, "the note comes before the old answer it dims");
+
+    vision[1].resolve({ ok: true, data: ANSWER });
+    await tick();
+    assert.equal(st.vision.status, "done");
+    assert.equal(vsec().querySelector(".prev"), null, "the new answer isn't marked old");
+  } finally {
+    w.close(); // Codex's elapsed-time timer would keep the test running
+  }
+});
+
+test("Vision's own re-read moving the place doesn't make Codex ask Vision twice", async () => {
+  const { now, site } = movingSite();
+  const { w, core, st, vision } = setup(site);
+  try {
+    core.act.runVision(st);
+    await wait(10);
+    vision[0].resolve({ ok: true, data: { answer: "for no place" } });
+    await tick();
+
+    now.place = { label: "Santa Cruz", lat: 37, lng: -122 };
+    core.act.runCodex(st); // its re-read lands after Vision's
+    core.act.runVision(st); // re-reads quickly and asks with the new place
+    await wait(50);
+    assert.equal(vision.length, 2);
+    assert.equal(vision[1].msg.place.lat, 37);
+    vision[1].resolve({ ok: true, data: { answer: "for Santa Cruz" } });
+    await tick();
+    await tick();
+    assert.equal(vision.length, 2, "no third request");
+    assert.equal(st.vision.status, "done");
+  } finally {
+    w.close();
+  }
+});

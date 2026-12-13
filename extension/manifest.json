@@ -1,0 +1,83 @@
+{
+  "manifest_version": 2,
+  "name": "Facebook Vision",
+  "version": "0.2.0",
+  "description": "Identify mushroom photos in Facebook posts and iNaturalist observations with MycoMap Vision or your local Codex CLI.",
+  "permissions": [
+    "storage",
+    "nativeMessaging",
+    "https://www.facebook.com/*",
+    "https://web.facebook.com/*",
+    "https://*.fbcdn.net/*",
+    "https://vision.mycomap.org/*",
+    "https://nominatim.openstreetmap.org/*",
+    "https://api.inaturalist.org/*",
+    "https://inaturalist-open-data.s3.amazonaws.com/*",
+    "https://static.inaturalist.org/*"
+  ],
+  "background": {
+    "scripts": [
+      "lib/vision-view.js",
+      "lib/inat.js",
+      "background.js"
+    ],
+    "persistent": true
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.facebook.com/*",
+        "https://web.facebook.com/*"
+      ],
+      "js": [
+        "content/fb-dom.js",
+        "lib/vision-view.js",
+        "content/ui.js",
+        "content/core.js",
+        "content/main.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.inaturalist.org/observations/*"
+      ],
+      "js": [
+        "lib/inat.js",
+        "lib/vision-view.js",
+        "content/ui.js",
+        "content/core.js",
+        "content/inat-main.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "browser_action": {
+    "default_title": "Vision settings",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "facebook-vision@alanrockefeller",
+      "strict_min_version": "142.0",
+      "data_collection_permissions": {
+        "required": [
+          "websiteContent",
+          "locationInfo"
+        ]
+      }
+    }
+  }
+}
