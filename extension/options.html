@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Facebook Vision settings</title>
+<style>
+  body { font: 14px/1.45 system-ui, sans-serif; max-width: 720px; margin: 24px auto; padding: 0 16px; color: #1c1e21; }
+  h1 { font-size: 20px; color: #5b4321; }
+  h2 { font-size: 15px; margin-top: 28px; border-bottom: 1px solid #e4d9c4; padding-bottom: 4px; }
+  label { display: block; margin: 8px 0 2px; font-weight: 600; }
+  input[type=text], input[type=password], input[type=number], select { font: inherit; padding: 4px 6px; width: 100%; max-width: 420px; }
+  button { font: inherit; padding: 3px 10px; margin: 4px 4px 0 0; cursor: pointer; }
+  .muted { color: #65676b; font-size: 13px; }
+  .ok { color: #1e6b33; } .bad { color: #a32020; }
+  ul { padding-left: 18px; } li { margin: 3px 0; }
+  code { background: #f0f2f5; padding: 1px 4px; border-radius: 3px; }
+</style>
+</head>
+<body>
+<h1>🍄 Facebook Vision</h1>
+<p class="muted">Each Facebook post with photos gets a <b>[Vision | Codex]</b> button. Vision sends the photos (at most 1024 px, without EXIF) and any place and date you set to vision.mycomap.org, which keeps nothing. Codex runs on this computer and sends the photos, the post text, the group name and visible comments to OpenAI with your ChatGPT login. Place names you type are looked up on OpenStreetMap.</p>
+<p class="muted">On iNaturalist (Identify and observation pages) the button reads the observation from iNaturalist's public API. Vision also gets the observation's public coordinates and date. Codex also gets its notes, observation fields, IDs and comments.</p>
+
+<h2>MycoMap Vision</h2>
+<label for="key">API key</label>
+<input type="password" id="key" placeholder="vision_…" autocomplete="off">
+<div><button id="saveKey">Save</button><button id="testKey">Test</button> <span id="keyStatus" class="muted"></span></div>
+<p class="muted">Ask for a key at mycomap.org/vision-keys. Testing reads your usage and doesn't use up an identification.</p>
+
+<h2>Codex</h2>
+<div><span id="helper" class="muted">Checking the helper…</span> <button id="recheck">Check again</button></div>
+<p class="muted">The helper is installed with <code>host/install-host.sh</code> from this project's folder.</p>
+<label for="model">Model</label>
+<input type="text" id="model" placeholder="blank = the model in ~/.codex/config.toml">
+<label for="effort">Reasoning effort</label>
+<select id="effort"><option value="">default from config.toml</option><option>low</option><option>medium</option><option>high</option><option>xhigh</option></select>
+<label for="maxPhotos">Photos sent to Codex (most)</label>
+<input type="number" id="maxPhotos" min="1" max="8">
+<div><button id="saveCodex">Save</button> <span id="codexStatus" class="muted"></span></div>
+
+<h2>Saved places</h2>
+<ul id="saved"></ul>
+<p class="muted">Add places from the result card's place box (tick “Add to my saved places”).</p>
+
+<h2>Group places</h2>
+<ul id="groups"></ul>
+<p class="muted">A group place is sent to Vision for every post in that group. Set one from the card's place box (tick “Use for every post in this group”).</p>
+
+<script src="options.js"></script>
+</body>
+</html>

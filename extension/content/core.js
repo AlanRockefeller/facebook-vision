@@ -1,0 +1,266 @@
+// Per-post state and the actions behind the button and the card, shared by every
+// site. A site script (main.js for Facebook, inat-main.js for iNaturalist) finds
+// the posts, makes their state with core.newState and puts in the buttons.
+(function (root) {
+  "use strict";
+
+  // site.reload(st, expand): re-read the post (optional).
+  // site.cardParent(): where to mount the card (optional; default document.body).
+  function makeCore(site) {
+    site = site || {};
+    const posts = new Map(); // postId -> state
+    let prefs = { groupPlaces: {}, savedPlaces: [] };
+
+    browser.storage.local.get(["groupPlaces", "savedPlaces"]).then((r) => {
+      prefs = { groupPlaces: r.groupPlaces || {}, savedPlaces: r.savedPlaces || [] };
+    });
+    browser.storage.onChanged.addListener((changes, area) => {
+      if (area !== "local") return;
+      if (changes.groupPlaces) prefs.groupPlaces = changes.groupPlaces.newValue || {};
+      if (changes.savedPlaces) prefs.savedPlaces = changes.savedPlaces.newValue || [];
+    });
+
+    const idle = () => ({ status: "idle" });
+
+    // info.place: a place the post itself gives (iNaturalist coordinates).
+    // info.date: the post's date; Facebook posts without one fall back to today.
+    function newState(info, unit) {
+      let st = posts.get(info.postId);
+      if (!st) {
+        const dateFrom = info.date ? (info.site === "inat" ? "observed" : "post") : (info.site === "inat" ? null : "today");
+        st = {
+          id: info.postId, unit, info, bars: new Set(),
+          vision: idle(), codex: idle(),
+          place: info.place || null, placeCleared: false,
+          date: info.date || (info.site === "inat" ? null : today()), dateFrom,
+        };
+        posts.set(info.postId, st);
+      }
+      st.unit = unit;
+      applyGroupPlace(st);
+      return st;
+    }
+
+    function applyGroupPlace(st) {
+      if (st.place || st.placeCleared || !st.info.groupId) return;
+      const g = prefs.groupPlaces[st.info.groupId];
+      if (g) st.place = { label: g.label, lat: g.lat, lng: g.lng, source: "group" };
+    }
+
+    async function reload(st, expand) {
+      if (site.reload) await site.reload(st, expand);
+    }
+
+    // ------------------------------------------------------------ redraw
+
+    let card = null;
+
+    function refresh(st, part) {
+      for (const bar of st.bars) {
+        if (bar.host.isConnected) bar.update();
+        else st.bars.delete(bar);
+      }
+      if (card && card.isShowing(st)) {
+        if (!part || part === "meta") card.renderMeta();
+        if (!part || part === "vision") card.renderVision();
+        if (!part || part === "codex") card.renderCodex();
+      }
+    }
+
+    // ------------------------------------------------------------ actions
+
+    async function runVision(st) {
+      if (st.vision.status === "running") return;
+      await reload(st, false);
+      applyGroupPlace(st);
+      st.vision = { status: "running", data: st.vision.data };
+      refresh(st, "vision");
+      let r;
+      try {
+        r = await browser.runtime.sendMessage({
+          type: "vision", postId: st.id, photos: st.info.visionPhotos || st.info.photos, place: st.place, date: st.date,
+        });
+      } catch (e) {
+        r = { ok: false, error: e.message || String(e) };
+      }
+      st.vision = r && r.ok ? { status: "done", data: r.data } : { status: "error", error: (r && r.error) || "Vision failed.", needsKey: r && r.needsKey };
+      refresh(st, "vision");
+    }
+
+    async function runCodex(st) {
+      if (st.codex.status === "running") return;
+      st.codex = { status: "running", phase: "Reading the post…", elapsed: null };
+      refresh(st, "codex");
+      await reload(st, true);
+      const port = browser.runtime.connect({ name: "codex" });
+      const started = Date.now();
+      const timer = setInterval(() => {
+        if (st.codex.port !== port) return clearInterval(timer);
+        st.codex.elapsed = Math.round((Date.now() - started) / 1000);
+        refresh(st, "codex");
+      }, 1000);
+      st.codex.port = port;
+      const finish = (next) => {
+        clearInterval(timer);
+        if (st.codex.port !== port) return;
+        st.codex = next;
+        try {
+          port.disconnect();
+        } catch {
+          /* gone */
+        }
+        refresh(st, "codex");
+      };
+      port.onMessage.addListener((m) => {
+        if (st.codex.port !== port) return;
+        if (m.type === "status") {
+          if (m.phase) st.codex.phase = m.phase;
+        } else if (m.type === "result") finish({ status: "done", data: m.data });
+        else if (m.type === "error") finish({ status: "error", error: m.message });
+      });
+      port.onDisconnect.addListener(() => {
+        if (st.codex.port === port && st.codex.status === "running") finish({ status: "error", error: "The connection to the Codex helper closed." });
+      });
+      port.postMessage({
+        type: "start",
+        photos: st.info.photos,
+        context: Object.assign({
+          post_text: st.info.text,
+          group_name: st.info.groupName,
+          comments: st.info.comments,
+          post_date: st.date || "",
+          place: st.place ? st.place.label : "",
+        }, st.info.codexExtra || {}),
+      });
+    }
+
+    function cancelCodex(st) {
+      const port = st.codex.port;
+      st.codex = idle();
+      if (port) {
+        try {
+          port.postMessage({ type: "cancel" });
+          port.disconnect();
+        } catch {
+          /* gone */
+        }
+      }
+      refresh(st, "codex");
+    }
+
+    function rerunVisionIfShown(st) {
+      if (st.vision.status === "done" || st.vision.status === "error") runVision(st);
+    }
+
+    async function setPlace(st, place, opts) {
+      st.place = place;
+      st.placeCleared = false;
+      if (opts && opts.group && st.info.groupId) {
+        const groupPlaces = Object.assign({}, prefs.groupPlaces, {
+          [st.info.groupId]: { label: place.label, lat: place.lat, lng: place.lng, name: st.info.groupName || "" },
+        });
+        prefs.groupPlaces = groupPlaces;
+        await browser.storage.local.set({ groupPlaces });
+        st.place = Object.assign({}, place, { source: "group" });
+      }
+      if (opts && opts.save && !prefs.savedPlaces.some((p) => p.label === place.label)) {
+        const savedPlaces = prefs.savedPlaces.concat([{ label: place.label, lat: place.lat, lng: place.lng }]);
+        prefs.savedPlaces = savedPlaces;
+        await browser.storage.local.set({ savedPlaces });
+      }
+      refresh(st, "meta");
+      refresh(st, "codex");
+      rerunVisionIfShown(st);
+    }
+
+    function clearPlace(st) {
+      st.place = null;
+      st.placeCleared = true;
+      refresh(st, "meta");
+      refresh(st, "codex");
+      rerunVisionIfShown(st);
+    }
+
+    async function forgetGroupPlace(st) {
+      const groupPlaces = Object.assign({}, prefs.groupPlaces);
+      delete groupPlaces[st.info.groupId];
+      prefs.groupPlaces = groupPlaces;
+      await browser.storage.local.set({ groupPlaces });
+      for (const other of posts.values()) {
+        if (other.info.groupId === st.info.groupId && other.place && other.place.source === "group") {
+          other.place = null;
+          refresh(other, "meta");
+        }
+      }
+      rerunVisionIfShown(st);
+    }
+
+    function setDate(st, date) {
+      st.date = date;
+      st.dateFrom = date ? "you" : null;
+      refresh(st, "meta");
+      rerunVisionIfShown(st);
+    }
+
+    async function useCodexPlace(st, text, button) {
+      if (button) button.textContent = "Looking up…";
+      const r = await geocode(text);
+      if (!r.ok || !r.results.length) {
+        if (button) button.textContent = r.ok ? "Not found on the map" : "Lookup failed";
+        return;
+      }
+      const best = r.results[0];
+      setPlace(st, { label: best.label, lat: best.lat, lng: best.lng, source: "codex", query: text });
+    }
+
+    function geocode(q) {
+      return browser.runtime.sendMessage({ type: "geocode", q }).catch((e) => ({ ok: false, error: e.message || String(e) }));
+    }
+
+    async function copy(text, button) {
+      try {
+        await navigator.clipboard.writeText(text);
+        if (button) {
+          const old = button.textContent;
+          button.textContent = "Copied";
+          setTimeout(() => (button.textContent = old), 1200);
+        }
+      } catch {
+        if (button) button.textContent = "Copy failed";
+      }
+    }
+
+    function clickTool(st, tool) {
+      applyGroupPlace(st); // the group may have got a place since this post was decorated
+      showCard(st);
+      const t = st[tool];
+      if (t.status === "idle" || t.status === "error") (tool === "vision" ? runVision : runCodex)(st);
+    }
+
+    const act = {
+      clickTool, runVision, runCodex, cancelCodex, setPlace, clearPlace, forgetGroupPlace,
+      setDate, useCodexPlace, geocode, copy,
+      savedPlaces: () => prefs.savedPlaces,
+      openOptions: () => browser.runtime.sendMessage({ type: "openOptions" }),
+      cardParent: () => (site.cardParent && site.cardParent()) || document.body,
+    };
+
+    function showCard(st) {
+      if (!card) card = new root.FBVUi.Card(act);
+      card.show(st);
+    }
+
+    // The post the open card shows, or null when the card is closed.
+    const cardState = () => (card && card.host.isConnected ? card.st : null);
+
+    return { posts, act, refresh, newState, showCard, cardState };
+  }
+
+  function today() {
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  }
+
+  root.FBVCore = { makeCore, today };
+})(window);

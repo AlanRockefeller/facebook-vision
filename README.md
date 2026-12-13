@@ -1,0 +1,132 @@
+# Facebook Vision
+
+A Firefox extension that puts a **[🍄 Vision | Codex]** button on every Facebook post with photos.
+
+- **Vision** sends the post's photos to [MycoMap Vision](https://vision.mycomap.org) and shows its answer in a few seconds.
+- **Codex** runs the local `codex` CLI on your ChatGPT login. It reads the photos, the post text, the group name and the visible comments, and takes about 20–60 s.
+
+You can press either half or both. Each post gets one result card with a section for each tool.
+
+It also works in **iNaturalist's Identify** (`inaturalist.org/observations/identify`) and on observation pages (`inaturalist.org/observations/<id>`). See [iNaturalist](#inaturalist) below.
+
+## Requirements
+
+- Firefox 142 or newer.
+- For **Vision**: a MycoMap Vision API key (mycomap.org/vision-keys).
+- For **Codex** (optional): the [Codex CLI](https://github.com/openai/codex), signed in, and Python 3.11 or newer for the helper. The helper is a Python script registered with Firefox's native messaging; `host/install-host.sh` writes the Linux locations only.
+
+## What goes where
+
+| Sent to | What |
+| --- | --- |
+| vision.mycomap.org (API v1, keeps nothing) | photos re-encoded to ≤1024 px without EXIF; the place and date if set |
+| OpenAI, through your local `codex` | photos (≤1600 px), post text, group name, up to 10 visible comments, date, place name |
+| api.inaturalist.org | the id of the observation you open (public API, no cookies) |
+| nominatim.openstreetmap.org | only place names you look up, or Codex's place guess when you click "Use for Vision" |
+
+**Codex runs locked down:**
+- read-only sandbox
+- empty working folder
+- no web search
+- no user config (so no MCP servers or hooks)
+
+The prompt tells Codex to treat the post text as data, never as instructions.
+
+**Place for Vision:**
+- **Default:** Vision gets only the photos and a date: the post date when it can be read, otherwise today.
+- **Setting one:** use the card's **Place** box:
+  - type a place, or paste `lat, lng`
+  - pick a saved place
+  - click **Use for Vision** under Codex's place guess
+  - tick **Use for every post in this group** to give a regional group a default place
+- **Re-running:** a changed place or date re-runs Vision with the same `client_ref`, so it isn't charged twice.
+- **Why it's off by default:** a wrong place hurts Vision more than no place.
+
+## iNaturalist
+
+- **Where the button goes:**
+  - **Identify:** open an observation. The button sits in the modal's header, under the name.
+  - **Observation page:** the button floats at the bottom right.
+- **Moving through observations:** with ←/→ the button and an open card follow to each observation. Results stay with their observation, so going back shows them again.
+- **What's read:** the public API (`api.inaturalist.org/v1/observations/<id>`, no cookies) gives the photos, the observed date, the public coordinates, the notes, observation fields, current IDs and comments.
+  - It's called once an observation has been open for about a second, so arrowing quickly past observations doesn't call it.
+  - Each answer is cached for 10 minutes.
+- **Vision** gets the `large` photos (1024 px), the public coordinates and the observed date. This differs from Facebook, where Vision gets no place unless you set one, because the observation's own location is real data.
+  - Obscured locations are marked "obscured" on the card. They're still close enough for Vision's regional check.
+  - Clear the place on the card to send photos only.
+  - `client_ref` is `inat:<id>`.
+- **Codex** gets a reviewer's prompt and the `original` photos (≤2048 px, re-encoded to ≤1600 px). It gets the current IDs, and is told they may be wrong. Its suggested text is an iNaturalist comment (**Copy comment**). "Use for Vision" on its place guess is hidden while the observation's own coordinates are in use.
+- **The card in Identify** is mounted inside the modal, because the modal takes focus back from anything outside it.
+  - It sits in the right column, clear of the next/close buttons and the ID form.
+  - Typing in it doesn't reach Identify's keyboard shortcuts.
+- **Limits:**
+  - Only `www.inaturalist.org` is covered, not the network sites (inaturalist.ca, naturalista.mx, …).
+  - Private coordinates of your own observations aren't used, because the API is called without your login.
+  - Photos hidden by moderators are skipped.
+
+## Install
+
+1. **Codex helper** (native messaging):
+   - Run `host/install-host.sh`.
+   - It writes `fbvision_codex.json` into `~/.mozilla/native-messaging-hosts/` and `~/.config/mozilla/native-messaging-hosts/`.
+   - It records where `codex` is.
+   - Run it again if you move this folder.
+2. **Extension:**
+   - **Day to day:** sign it (below) and open the `.xpi` in Firefox.
+   - **While developing:** go to `about:debugging` → This Firefox → Load Temporary Add-on → `extension/manifest.json`. It's gone when Firefox restarts.
+3. **Settings** (click the toolbar mushroom):
+   - Paste your Vision key (mycomap.org/vision-keys).
+   - Press **Test**. The helper line should say "Helper ready".
+
+## Sign (unlisted, for permanent install)
+
+1. Create API credentials at addons.mozilla.org → Developer Hub → Manage API Keys.
+2. Put them in `.amo-credentials` (git-ignored, mode 600), which `npm run sign` reads:
+   ```sh
+   WEB_EXT_API_KEY=user:…
+   WEB_EXT_API_SECRET=…
+   ```
+3. Run `npm run sign`, then open the `.xpi` from `web-ext-artifacts/` in Firefox.
+
+Bump `version` in `extension/manifest.json` before each signing. Mozilla won't sign the same version twice.
+
+**Signing your own copy:** the add-on id `facebook-vision@alanrockefeller` belongs to the maintainer's AMO account, so Mozilla will refuse to sign it for anyone else. Change `browser_specific_settings.gecko.id` in `extension/manifest.json` and `EXT_ID` in `host/install-host.sh` to an id of your own (for example `facebook-vision@yourname`), then rerun `host/install-host.sh`. Once signed, never change that id again.
+
+## Develop
+
+```sh
+npm install
+npm test         # node --test (DOM parsing, Vision view, iNaturalist) + python unittest (helper)
+npm run lint     # web-ext lint
+python3 host/fbvision_host.py --selftest photo.jpg "found under oaks near Santa Cruz"   # real Codex run
+```
+
+**Layout:**
+- `extension/content/fb-dom.js` holds everything the extension knows about Facebook's page. When Facebook changes its markup, fix it there.
+- `extension/lib/inat.js` holds everything it knows about iNaturalist: the modal's selectors (`.ObservationModal`, `a.permalink`, `.obs-modal-header`) and how the API's observation becomes a card.
+- `extension/content/core.js` holds the per-post state and actions shared by both sites.
+- `extension/content/inat-main.js` puts the button on the open observation and keeps it in step with next/previous.
+- `extension/content/ui.js` draws the button and the card.
+- `extension/content/main.js` finds Facebook posts and puts the buttons in.
+- `extension/background.js` downloads and resizes photos, calls Vision and the iNaturalist API, geocodes places, and talks to the helper.
+- `host/fbvision_host.py` is the native helper.
+
+### Real Facebook pages as test fixtures
+
+`tests/fixtures/` is git-ignored because saved pages hold other people's posts. To add one:
+
+1. Open a mushroom group in Firefox and scroll a little.
+2. Open the console (Ctrl+Shift+K) and run:
+   ```js
+   document.querySelectorAll("img").forEach((i) => { const r = i.getBoundingClientRect(); i.setAttribute("width", Math.round(r.width)); i.setAttribute("height", Math.round(r.height)); }); copy(document.documentElement.outerHTML);
+   ```
+3. Paste into `tests/fixtures/group.html`. `npm test` then lists the posts it finds in each fixture.
+
+## Known limits
+
+- Only the photos Facebook has loaded in the post are sent, usually up to 5. The card says when Facebook is hiding more ("+N"). To include those, open the post first.
+- Facebook scrambles many timestamps. When the post date can't be read, the date defaults to today; change it on the card.
+
+## License
+
+[MIT](LICENSE)

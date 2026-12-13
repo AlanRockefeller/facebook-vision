@@ -1,0 +1,43 @@
+<!-- A hand-made page shaped like a Facebook group feed (no real people or posts).
+     Real saved pages go in tests/fixtures/ (git-ignored). -->
+<html><head><title>(3) PNW Mushroom ID | Facebook</title></head><body>
+<div role="banner"><img src="https://scontent-sjc3-1.xx.fbcdn.net/v/t1/cover_n.jpg" width="800" height="300"></div>
+<div role="main">
+  <div><img src="https://scontent-sjc3-1.xx.fbcdn.net/v/t1/groupcover_n.jpg" width="900" height="340"></div>
+  <div role="feed">
+    <!-- 1: three photos + "+2", truncated text, comments, timestamp -->
+    <div aria-posinset="1">
+      <div><h3><a href="/groups/pnwmushrooms/user/100/">Pat Example</a></h3>
+        <a href="https://www.facebook.com/groups/pnwmushrooms/posts/987654321/" aria-label="2d">2d</a></div>
+      <div data-ad-rendering-role="story_message"><div dir="auto">Found under Doug fir near Eugene, Oregon. Gills are white…
+        <div role="button">See more</div></div></div>
+      <div class="grid">
+        <a href="https://www.facebook.com/photo/?fbid=111&amp;set=gm.987654321"><img src="https://scontent-sjc3-1.xx.fbcdn.net/v/t39/aaa_111_n.jpg?stp=x" width="500" height="400"></a>
+        <a href="https://www.facebook.com/photo/?fbid=112&amp;set=gm.987654321"><img src="https://scontent-sjc3-1.xx.fbcdn.net/v/t39/bbb_112_n.jpg" width="250" height="200"></a>
+        <a href="https://www.facebook.com/photo/?fbid=113&amp;set=gm.987654321"><img src="https://scontent-sjc3-1.xx.fbcdn.net/v/t39/ccc_113_n.jpg" width="250" height="200"><div><span>+2</span></div></a>
+      </div>
+      <div><span>Like</span><span>Comment</span></div>
+      <ul>
+        <li><div role="article" aria-label="Comment by Sam Sample 1 day ago">
+          <span>Sam Sample</span><div dir="auto">Looks like a Russula to me</div>
+          <img src="https://scontent-sjc3-1.xx.fbcdn.net/v/t39/comment_photo_n.jpg" width="200" height="200">
+          <a href="https://www.facebook.com/groups/pnwmushrooms/posts/987654321/?comment_id=5">1d</a>
+        </div></li>
+        <li><div role="article" aria-label="Reply by Pat Example 1 day ago"><div dir="auto">It smelled like fish</div></div></li>
+      </ul>
+    </div>
+    <!-- 2: text-only post -->
+    <div aria-posinset="2">
+      <div><h3>Lee Person</h3></div>
+      <div data-ad-rendering-role="story_message"><div dir="auto">Where can I find chanterelles?</div></div>
+      <img src="https://scontent-sjc3-1.xx.fbcdn.net/v/t1/avatar_n.jpg" width="40" height="40">
+    </div>
+    <!-- 3: one photo, from the news feed with a group link, no message attr, date text -->
+    <div aria-posinset="3">
+      <div><a href="https://www.facebook.com/groups/123456789/">Mushroom Identification Forum</a>
+        <a href="https://www.facebook.com/groups/123456789/permalink/555/">December 3 at 5:00 PM</a></div>
+      <a href="https://www.facebook.com/photo/?fbid=777&amp;set=pcb.555"><img src="https://scontent-sjc3-1.xx.fbcdn.net/v/t39/ddd_777_n.jpg" width="600" height="600"></a>
+    </div>
+  </div>
+</div>
+</body></html>
