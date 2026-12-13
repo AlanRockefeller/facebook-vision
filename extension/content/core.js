@@ -46,9 +46,11 @@
           date: info.date || (info.site === "inat" ? null : today()), dateFrom,
         };
         posts.set(info.postId, st);
+        applyGroupPlace(st);
+      } else {
+        syncGroupPlace(st); // a post already shown: a changed place re-runs its answer
       }
       st.unit = unit;
-      applyGroupPlace(st);
       return st;
     }
 
@@ -122,7 +124,7 @@
       await reload(st, true);
       // Cancelled (or replaced) while the post was re-read: don't start Codex.
       if (st.codex !== run) return;
-      applyGroupPlace(st);
+      syncGroupPlace(st);
       refresh(st, "meta");
       const port = browser.runtime.connect({ name: "codex" });
       const started = Date.now();

@@ -377,6 +377,8 @@ def run_identify(message: dict, cancel: threading.Event, send, timeout: float = 
         (folder / "schema.json").write_text(json.dumps(RESPONSE_SCHEMA), encoding="utf-8")
         prompt = build_prompt(context, len(images))
         cmd = build_command(codex, folder, images, model, effort, features_to_disable(codex, env))
+        if cancel.is_set():  # cancelled while we asked Codex which features it has
+            raise Cancelled()
 
         proc = subprocess.Popen(
             cmd, cwd=work, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,

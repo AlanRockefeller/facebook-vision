@@ -148,6 +148,24 @@ class HostTests(unittest.TestCase):
         self.assertIn("shell tool", reply["message"])
         self.assertFalse(fake.log.exists(), "codex exec must not have run")
 
+    def test_cancel_during_feature_discovery_never_starts_codex(self):
+        fake = FakeCodex()
+        self.use(fake)
+        cancel = threading.Event()
+        real = host.features_to_disable
+
+        def slow_discovery(codex, env):  # the cancel arrives while Codex lists its features
+            cancel.set()
+            return real(codex, env)
+
+        host.features_to_disable = slow_discovery
+        try:
+            with self.assertRaises(host.Cancelled):
+                host.run_identify({"type": "identify", "photos": [PHOTO], "context": {}}, cancel, lambda m: None)
+        finally:
+            host.features_to_disable = real
+        self.assertFalse(fake.log.exists(), "codex exec must not have started")
+
     def test_kill_group_stops_children_that_outlive_codex(self):
         # The leader exits at once; its child keeps the group (and the pipes) alive.
         proc = subprocess.Popen(["sh", "-c", "sleep 30 & echo $!"], stdout=subprocess.PIPE, text=True,
