@@ -215,6 +215,13 @@ test("keys: v opens Vision, Shift+C opens Codex, Identify sees neither; c is lef
     assert.equal(count("codexConnect"), 1, "Shift+C opened Codex");
     assert.deepEqual(identifySaw, []);
 
+    // Caps Lock's C (no Shift) is Identify's comment key, not Codex.
+    identifySaw = [];
+    press("C");
+    await sleep(50);
+    assert.equal(count("codexConnect"), 1);
+    assert.deepEqual(identifySaw, ["keydown:C", "keypress:C", "keyup:C"]);
+
     // Typing in a text box (iNat's comment box, or the card's place box) is just typing.
     const box = doc.createElement("textarea");
     doc.body.append(box);
@@ -232,6 +239,20 @@ test("keys: v opens Vision, Shift+C opens Codex, Identify sees neither; c is lef
     await sleep(300);
     assert.deepEqual(identifySaw, ["keydown:v", "keypress:v", "keyup:v"]);
     assert.equal(count("vision"), before);
+  } finally {
+    w.close();
+  }
+});
+
+test("keys: v then Shift+C before the observation has loaded runs both", async () => {
+  const { w, doc, sent } = setup();
+  try {
+    for (const [key, shiftKey] of [["v", false], ["C", true]]) {
+      doc.body.dispatchEvent(new w.KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true }));
+    }
+    await sleep(500);
+    assert.equal(sent.filter((m) => m.type === "vision").length, 1, "Vision ran");
+    assert.equal(sent.filter((m) => m.type === "codexConnect").length, 1, "Codex ran");
   } finally {
     w.close();
   }

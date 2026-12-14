@@ -123,9 +123,9 @@
     // A card closed with × stays closed on that observation until its button is
     // pressed again.
     if (wanted) {
-      const tool = wanted.tool;
+      const tools = wanted.tools;
       wanted = null;
-      act.clickTool(st, tool);
+      for (const tool of tools) act.clickTool(st, tool);
     }
     const cardSt = core.cardState();
     if (cardSt !== st) {
@@ -144,7 +144,7 @@
   // still comments, but its "Leaves" annotation keys (v n, v b, v g, v c) no
   // longer work: otherwise v then c, pressed quickly, would add "Colored Leaves"
   // instead of opening the comment box.
-  let wanted = null; // { id, tool } asked for before the observation had loaded
+  let wanted = null; // { id, tools: Set } asked for before the observation had loaded
 
   function typing(e) {
     const t = (e.composedPath && e.composedPath()[0]) || e.target;
@@ -163,7 +163,9 @@
     if (st) {
       act.clickTool(st, tool);
     } else {
-      wanted = { id: current.id, tool }; // run it once the observation has loaded
+      // Run it once the observation has loaded; v then Shift+C runs both.
+      if (!wanted || wanted.id !== current.id) wanted = { id: current.id, tools: new Set() };
+      wanted.tools.add(tool);
       load(current.id);
     }
   }
@@ -172,6 +174,8 @@
 
   function ourKey(e) {
     if (!(e.key in TOOL_KEYS) || e.ctrlKey || e.altKey || e.metaKey || typing(e)) return false;
+    // Shift+C, not Caps Lock's C: Caps Lock then c is still Identify's comment key.
+    if (e.key === "C" && !e.shiftKey) return false;
     return !!Inat.currentObservation(document, location);
   }
 
