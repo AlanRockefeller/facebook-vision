@@ -56,7 +56,17 @@ The read-only sandbox alone isn't enough: it still lets commands read any file o
 - **Where the button goes:**
   - **Identify:** open an observation. The button sits in the modal's header, under the name.
   - **Observation page:** the button floats at the bottom right.
-- **Moving through observations:** with ←/→ the button and an open card follow to each observation. Results stay with their observation, so going back shows them again.
+- **Moving through observations:** with ←/→ the button moves to each observation. The card shows only on observations where Vision or Codex has run or is running.
+  - On an observation you haven't run anything on, you see just the button.
+  - Flip back to one you ran and its card and results come back.
+  - Close a card with × and it stays closed on that observation until you press its button again.
+- **Keys** (when an observation is open):
+  - `v` opens Vision. Identify never sees it, so its "Leaves" annotation keys (`v n`, `v b`, `v g`, `v c`) don't work while the extension is on.
+  - `Shift+C` opens Codex. Identify never sees it.
+  - Lower-case `c` still opens Identify's comment box.
+  - Keys typed into a text box are ignored.
+  - Pressed before the observation has loaded, the key loads it right away and then runs.
+- **Dark mode:** the button and card turn dark when the page behind them is dark. That covers the site's own dark mode and extensions such as Dark Reader, on iNaturalist and Facebook alike.
 - **What's read:** the public API (`api.inaturalist.org/v1/observations/<id>`, no cookies) gives the photos, the observed date, the public coordinates, the notes, observation fields, current IDs and comments.
   - It's called once an observation has been open for about a second, so arrowing quickly past observations doesn't call it.
   - Each answer is cached for 10 minutes.

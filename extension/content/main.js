@@ -62,6 +62,7 @@
     const report = `${units.length} photo posts, ${document.querySelectorAll("fbv-bar").length} buttons`;
     if (added || report !== lastReport) console.info(`Facebook Vision: ${report} (${added} added)`);
     lastReport = report;
+    window.FBVUi.syncTheme(document);
   }
 
   let pending = false;

@@ -15,9 +15,6 @@
   // that flashes by: load one only after it has been open this long.
   const SETTLE_MS = 800;
   let seen = { id: null, at: 0 };
-  // The card was open when Identify moved on to an observation we hadn't loaded:
-  // it's hidden while that loads, and comes back on the new observation.
-  let followCard = false;
 
   // Before each Vision or Codex run, re-read the observation, so new IDs, comments
   // or photos added while you work in Identify reach Codex. The background page
@@ -86,23 +83,26 @@
     }
     st.bars.add(bar);
     shown = { st, bar };
+    const [v, c] = bar.host.shadowRoot.querySelectorAll(".split button");
+    if (v) v.title += " · key: v";
+    if (c) c.title += " · key: Shift+C";
   }
 
   function scan() {
     current = Inat.currentObservation(document, location);
     if (!current) {
-      followCard = false;
+      wanted = null;
       return removeBar();
     }
     const st = posts.get(`inat:${current.id}`);
+    if (wanted && wanted.id !== current.id) wanted = null; // moved on before it loaded
     if (!st) {
+      // A shortcut was pressed: no need to wait for the observation to settle.
+      if (wanted) load(current.id);
       removeBar(); // never leave the previous observation's button up
       // Nor its card: its result and Copy comment would sit beside the wrong
       // observation while this one loads, or for good if it fails to load.
-      if (core.cardState()) {
-        core.hideCard();
-        followCard = true;
-      }
+      if (core.cardState()) core.hideCard();
       if (seen.id !== current.id) {
         seen = { id: current.id, at: Date.now() };
         setTimeout(schedule, SETTLE_MS + 50);
@@ -117,10 +117,76 @@
       removeBar();
       placeBar(st);
     }
-    // Next/previous in Identify: an open card follows to the new observation.
+    // Next/previous in Identify: the card shows only on observations where Vision
+    // or Codex has run (or is running), so flipping back to one brings its result
+    // back, and an observation you haven't asked about shows just the button.
+    // A card closed with × stays closed on that observation until its button is
+    // pressed again.
+    if (wanted) {
+      const tools = wanted.tools;
+      wanted = null;
+      for (const tool of tools) act.clickTool(st, tool);
+    }
     const cardSt = core.cardState();
-    if (followCard || (cardSt && cardSt !== st)) core.showCard(st);
-    followCard = false;
+    if (cardSt !== st) {
+      if (hasRun(st) && !st.dismissed) core.showCard(st);
+      else if (cardSt) core.hideCard();
+    }
+    window.FBVUi.syncTheme(document);
+  }
+
+  const hasRun = (st) => st.vision.status !== "idle" || st.codex.status !== "idle";
+
+  // ------------------------------------------------------------ keyboard
+
+  // v opens Vision and Shift+C (capital C) opens Codex on the observation shown,
+  // like pressing the button. Identify never sees either key, so lower-case c
+  // still comments, but its "Leaves" annotation keys (v n, v b, v g, v c) no
+  // longer work: otherwise v then c, pressed quickly, would add "Colored Leaves"
+  // instead of opening the comment box.
+  let wanted = null; // { id, tools: Set } asked for before the observation had loaded
+
+  function typing(e) {
+    const t = (e.composedPath && e.composedPath()[0]) || e.target;
+    if (!t || t.nodeType !== 1) return false;
+    if (t.isContentEditable) return true;
+    const tag = t.tagName;
+    if (tag === "TEXTAREA" || tag === "SELECT") return true;
+    if (tag === "INPUT") return !/^(button|checkbox|radio|submit|reset|range|color|file|image)$/i.test(t.type || "");
+    return false;
+  }
+
+  function openTool(tool) {
+    current = Inat.currentObservation(document, location);
+    if (!current) return;
+    const st = posts.get(`inat:${current.id}`);
+    if (st) {
+      act.clickTool(st, tool);
+    } else {
+      // Run it once the observation has loaded; v then Shift+C runs both.
+      if (!wanted || wanted.id !== current.id) wanted = { id: current.id, tools: new Set() };
+      wanted.tools.add(tool);
+      load(current.id);
+    }
+  }
+
+  const TOOL_KEYS = { v: "vision", C: "codex" };
+
+  function ourKey(e) {
+    if (!(e.key in TOOL_KEYS) || e.ctrlKey || e.altKey || e.metaKey || typing(e)) return false;
+    // Shift+C, not Caps Lock's C: Caps Lock then c is still Identify's comment key.
+    if (e.key === "C" && !e.shiftKey) return false;
+    return !!Inat.currentObservation(document, location);
+  }
+
+  // Identify (Mousetrap) listens to keypress and keyup as well as keydown.
+  for (const type of ["keydown", "keypress", "keyup"]) {
+    window.addEventListener(type, (e) => {
+      if (!ourKey(e)) return;
+      e.stopPropagation();
+      e.preventDefault();
+      if (type === "keydown" && !e.repeat) openTool(TOOL_KEYS[e.key]);
+    }, true);
   }
 
   let pending = false;
