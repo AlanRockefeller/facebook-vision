@@ -28,7 +28,10 @@ function setup(obs) {
         if (m.type === "vision") return { ok: false, error: "fake vision" };
         return undefined;
       },
-      connect: () => ({ onMessage: { addListener() {} }, onDisconnect: { addListener() {} }, postMessage() {}, disconnect() {} }),
+      connect: () => {
+        sent.push({ type: "codexConnect" });
+        return { onMessage: { addListener() {} }, onDisconnect: { addListener() {} }, postMessage() {}, disconnect() {} };
+      },
     },
   };
   w.console.info = () => {};
@@ -63,26 +66,38 @@ test("Identify: button in the modal header, card inside the modal, follows next/
     assert.ok(card.shadowRoot.querySelector(".card.inmodal"));
     assert.match(card.shadowRoot.textContent, /Observation 1234567/);
 
-    // Next observation: React reuses the modal and changes the link. The old card
-    // goes at once, while the new observation is still loading...
+    // Next observation: React reuses the modal and changes the link. Nothing has
+    // run on it, so the card goes away and only its button shows.
     goTo(doc, "7654321");
     await sleep(400);
-    assert.equal(doc.querySelector("fbv-card"), null, "previous observation's card hidden while loading");
-    // ...and comes back on the new one once it has loaded.
+    assert.equal(doc.querySelector("fbv-card"), null, "previous observation's card hidden at once");
     await sleep(1600);
     bars = doc.querySelectorAll("fbv-bar");
-    assert.equal(bars.length, 1, "old button removed");
-    assert.match(card.shadowRoot.textContent, /Observation 7654321/, "card followed");
-    assert.match(card.shadowRoot.textContent, /Not run yet/);
+    assert.equal(bars.length, 1, "old button removed, new one in");
+    assert.equal(doc.querySelector("fbv-card"), null, "no card on an observation nothing ran on");
 
-    // Back to the first: its earlier result is still there, and going back doesn't
-    // fetch it again (only a Vision or Codex run re-reads it).
+    // Back to the first: the card comes back with its earlier result, and going
+    // back doesn't fetch it again (only a Vision or Codex run re-reads it).
     const fetches = () => sent.filter((m) => m.type === "inatObservation" && m.id === "1234567").length;
     const before = fetches();
     goTo(doc, "1234567");
     await sleep(2000);
+    assert.ok(doc.querySelector("fbv-card"), "card back on the observation Vision ran on");
+    assert.match(card.shadowRoot.textContent, /Observation 1234567/);
     assert.match(card.shadowRoot.textContent, /fake vision/);
     assert.equal(fetches(), before);
+
+    // Closed with ×: it stays closed there, through next and back...
+    card.shadowRoot.querySelector("button.x").click();
+    goTo(doc, "7654321");
+    await sleep(600);
+    goTo(doc, "1234567");
+    await sleep(600);
+    assert.equal(doc.querySelector("fbv-card"), null, "closed card stays closed");
+    // ...until its button is pressed again.
+    doc.querySelector("fbv-bar").shadowRoot.querySelector("button").click();
+    await sleep(50);
+    assert.ok(doc.querySelector("fbv-card"), "button brings it back");
 
     // Typing in the card must not reach iNat's keyboard shortcuts on document.
     let leaked = 0;
@@ -124,6 +139,99 @@ test("each run re-reads the observation, so changes made since it was opened are
     assert.ok(second, "second run");
     assert.match(second.photos[0], /photos\/99\//, "the new photo is sent");
     assert.deepEqual([second.place.lat, second.place.lng], [37.0412, -122.0631], "place kept");
+  } finally {
+    w.close();
+  }
+});
+
+test("dark pages get the dark card and button", async () => {
+  const { w, doc } = setup();
+  try {
+    await sleep(2000);
+    const bar = doc.querySelector("fbv-bar");
+    assert.equal(bar.classList.contains("fbv-dark"), false, "light page: light button");
+    bar.shadowRoot.querySelector("button").click();
+    await sleep(50);
+    const card = doc.querySelector("fbv-card");
+    assert.equal(card.classList.contains("fbv-dark"), false);
+
+    // A dark-mode extension restyles the modal's content box.
+    doc.querySelector(".ObservationModal").style.backgroundColor = "rgb(24, 26, 27)";
+    await sleep(2500); // next scan
+    assert.ok(bar.classList.contains("fbv-dark"), "button follows");
+    assert.ok(card.classList.contains("fbv-dark"), "card follows");
+
+    // Dark Reader's own marker counts too, and turning it off goes back to light.
+    doc.querySelector(".ObservationModal").style.backgroundColor = "";
+    doc.documentElement.setAttribute("data-darkreader-scheme", "dark");
+    await sleep(2500);
+    assert.ok(card.classList.contains("fbv-dark"));
+    doc.documentElement.removeAttribute("data-darkreader-scheme");
+    await sleep(2500);
+    assert.equal(card.classList.contains("fbv-dark"), false, "back to light");
+  } finally {
+    w.close();
+  }
+});
+
+test("keys: v opens Vision, Shift+C opens Codex, Identify sees neither; c is left alone", async () => {
+  const { w, doc, sent } = setup();
+  const press = (key, opts) => {
+    const target = (opts && opts.target) || doc.body;
+    const events = ["keydown", "keypress", "keyup"].map((type) => {
+      const e = new w.KeyboardEvent(type, Object.assign({ key, bubbles: true, cancelable: true, composed: true }, opts));
+      target.dispatchEvent(e);
+      return e;
+    });
+    return events[0];
+  };
+  const count = (type) => sent.filter((m) => m.type === type).length;
+  let identifySaw = [];
+  for (const type of ["keydown", "keypress", "keyup"]) doc.addEventListener(type, (e) => identifySaw.push(`${type}:${e.key}`));
+  try {
+    // Pressed before the observation has loaded: it loads at once and Vision runs.
+    press("v");
+    await sleep(500);
+    assert.equal(count("vision"), 1, "v opened Vision");
+    assert.ok(doc.querySelector("fbv-card"), "and the card");
+    assert.deepEqual(identifySaw, [], "Identify never saw v");
+
+    // Loaded now: v runs at once, with no wait.
+    doc.querySelector("fbv-card").shadowRoot.querySelector("button.x").click();
+    press("v");
+    await sleep(20);
+    assert.ok(doc.querySelector("fbv-card"), "v reopens the card at once");
+
+    // Lower-case c is Identify's comment key: untouched, and no Codex.
+    const c = press("c");
+    assert.equal(c.defaultPrevented, false);
+    assert.deepEqual(identifySaw, ["keydown:c", "keypress:c", "keyup:c"]);
+    assert.equal(count("codexConnect"), 0);
+
+    // Shift+C opens Codex, and Identify never sees it.
+    identifySaw = [];
+    press("C", { shiftKey: true });
+    await sleep(100);
+    assert.equal(count("codexConnect"), 1, "Shift+C opened Codex");
+    assert.deepEqual(identifySaw, []);
+
+    // Typing in a text box (iNat's comment box, or the card's place box) is just typing.
+    const box = doc.createElement("textarea");
+    doc.body.append(box);
+    const before = count("vision");
+    press("v", { target: box });
+    press("C", { shiftKey: true, target: box });
+    await sleep(300);
+    assert.equal(count("codexConnect"), 1);
+    assert.ok(identifySaw.includes("keydown:v"), "typed v reaches the page");
+
+    // Modal closed: the keys do nothing and pass through.
+    doc.querySelector(".ObservationModal").remove();
+    identifySaw = [];
+    press("v");
+    await sleep(300);
+    assert.deepEqual(identifySaw, ["keydown:v", "keypress:v", "keyup:v"]);
+    assert.equal(count("vision"), before);
   } finally {
     w.close();
   }

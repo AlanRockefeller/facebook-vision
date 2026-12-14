@@ -5,40 +5,43 @@
   "use strict";
 
   const CSS = `
-  :host { all: initial; }
+  :host { all: initial; --edge: #b9a27a; --cream: #fbf7ef; --brown: #5b4321; --cream-hover: #f1e6d1; --running: #8a6d00; --ok: #1e6b33; --error: #a32020; --text: #1c1e21; --border: #ccd0d5; --head-edge: #e4d9c4; --muted: #65676b; --rule: #eee; --thumb-edge: #ddd; --btn: #f5f6f7; --btn-hover: #e9ebee; --note: #8a5a00; --warn-bg: #fff4d6; --warn-edge: #f0d58a; --bad-bg: #fde2e2; --bad-edge: #f3a6a6; --reply: #f0f2f5; --spin: #c9b48a; --link: #385898; --bg: #fff; --on-brown: #fff; --input-bg: #fff; }
+  /* The page is dark (its own dark mode, or an extension such as Dark Reader). */
+  :host(.fbv-dark) { --edge: #7a6646; --cream: #2b2620; --brown: #e3c999; --cream-hover: #3a3229; --running: #e0c060; --ok: #7fd197; --error: #ff8a80; --text: #e4e6eb; --border: #4a4d52; --head-edge: #4a4136; --muted: #a8abb0; --rule: #34373b; --thumb-edge: #4a4d52; --btn: #3a3b3c; --btn-hover: #4a4b4d; --note: #e8b65a; --warn-bg: #3d3418; --warn-edge: #7a6420; --bad-bg: #4a2222; --bad-edge: #8a3a3a; --reply: #303236; --spin: #7a6646; --link: #8ab4f8; --bg: #242526; --on-brown: #1c1a17; --input-bg: #3a3b3c; color-scheme: dark; }
   * { box-sizing: border-box; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
   .bar { display: flex; justify-content: flex-end; padding: 4px 12px; }
-  .split { display: inline-flex; border: 1px solid #b9a27a; border-radius: 16px; overflow: hidden; background: #fbf7ef; }
-  .split button { all: unset; cursor: pointer; font-size: 12.5px; font-weight: 600; color: #5b4321; padding: 4px 11px; line-height: 18px; }
-  .split button + button { border-left: 1px solid #b9a27a; }
-  .split button:hover { background: #f1e6d1; }
-  .split button.running { color: #8a6d00; }
-  .split button.done { color: #1e6b33; }
-  .split button.error { color: #a32020; }
+  .split { display: inline-flex; border: 1px solid var(--edge); border-radius: 16px; overflow: hidden; background: var(--cream); }
+  .split button { all: unset; cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--brown); padding: 4px 11px; line-height: 18px; }
+  .split button + button { border-left: 1px solid var(--edge); }
+  .split button:hover { background: var(--cream-hover); }
+  .split button.running { color: var(--running); }
+  .split button.done { color: var(--ok); }
+  .split button.error { color: var(--error); }
   .card { position: fixed; top: 64px; right: 12px; width: 400px; max-height: calc(100vh - 80px); overflow: auto;
-          z-index: 2147483000; background: #fff; color: #1c1e21; border: 1px solid #ccd0d5; border-radius: 10px;
+          z-index: 2147483000; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 10px;
           box-shadow: 0 8px 28px rgba(0,0,0,.25); font-size: 13.5px; line-height: 1.4; }
   /* In iNaturalist's Identify modal (90% of the window, next/close buttons in the
      right margin): stay inside the right column, clear of the ID form below. */
   .card.inmodal { top: calc(5vh + 44px); right: calc(5vw + 12px); width: 380px; max-height: 58vh; }
-  .head { position: sticky; top: 0; background: #fbf7ef; border-bottom: 1px solid #e4d9c4; padding: 8px 10px;
+  .head { position: sticky; top: 0; background: var(--cream); border-bottom: 1px solid var(--head-edge); padding: 8px 10px;
           display: flex; align-items: center; gap: 8px; z-index: 1; }
-  .head .title { font-weight: 700; flex: 1; color: #5b4321; }
-  .x { all: unset; cursor: pointer; font-size: 18px; padding: 0 6px; color: #65676b; }
-  .sec { padding: 8px 10px; border-bottom: 1px solid #eee; }
-  .sec h3 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: #65676b;
+  .head .title { font-weight: 700; flex: 1; color: var(--brown); }
+  .x { all: unset; cursor: pointer; font-size: 18px; padding: 0 6px; color: var(--muted); }
+  .sec { padding: 8px 10px; border-bottom: 1px solid var(--rule); }
+  .sec h3 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted);
             display: flex; align-items: center; gap: 6px; }
   .sec h3 .grow { flex: 1; }
-  .muted { color: #65676b; font-size: 12px; }
+  .muted { color: var(--muted); font-size: 12px; }
   .thumbs { display: flex; gap: 4px; flex-wrap: wrap; margin: 4px 0; }
-  .thumbs img { width: 44px; height: 44px; object-fit: cover; border-radius: 4px; border: 1px solid #ddd; }
+  .thumbs img { width: 44px; height: 44px; object-fit: cover; border-radius: 4px; border: 1px solid var(--thumb-edge); }
   .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 3px 0; }
   .row .lbl { font-weight: 600; min-width: 40px; }
-  button.b { all: unset; cursor: pointer; font-size: 12px; padding: 2px 8px; border: 1px solid #ccd0d5; border-radius: 12px;
-             color: #1c1e21; background: #f5f6f7; }
-  button.b:hover { background: #e9ebee; }
-  button.b.primary { background: #5b4321; color: #fff; border-color: #5b4321; }
-  input[type=text], input[type=date] { font-size: 12.5px; padding: 3px 6px; border: 1px solid #ccd0d5; border-radius: 6px; }
+  button.b { all: unset; cursor: pointer; font-size: 12px; padding: 2px 8px; border: 1px solid var(--border); border-radius: 12px;
+             color: var(--text); background: var(--btn); }
+  button.b:hover { background: var(--btn-hover); }
+  button.b.primary { background: var(--brown); color: var(--on-brown); border-color: var(--brown); }
+  input[type=text], input[type=date] { font-size: 12.5px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px;
+                                       background: var(--input-bg); color: var(--text); }
   input[type=text] { flex: 1; min-width: 160px; }
   .picks { display: flex; flex-direction: column; gap: 3px; margin: 4px 0; }
   .picks button.b { white-space: normal; border-radius: 6px; text-align: left; }
@@ -50,22 +53,22 @@
   td.n { font-style: italic; }
   td.r { width: 64px; }
   tr.conf td.n { font-weight: 700; }
-  .note { color: #8a5a00; font-size: 11.5px; font-style: normal; }
-  .warn { background: #fff4d6; border: 1px solid #f0d58a; padding: 5px 7px; border-radius: 6px; margin: 4px 0; }
-  .bad { background: #fde2e2; border: 1px solid #f3a6a6; padding: 5px 7px; border-radius: 6px; margin: 4px 0; }
-  .err { color: #a32020; margin: 4px 0; }
+  .note { color: var(--note); font-size: 11.5px; font-style: normal; }
+  .warn { background: var(--warn-bg); border: 1px solid var(--warn-edge); padding: 5px 7px; border-radius: 6px; margin: 4px 0; }
+  .bad { background: var(--bad-bg); border: 1px solid var(--bad-edge); padding: 5px 7px; border-radius: 6px; margin: 4px 0; }
+  .err { color: var(--error); margin: 4px 0; }
   .prev ~ * { opacity: .5; }
   ul { margin: 4px 0 4px 18px; padding: 0; }
   li { margin: 2px 0; }
   .specs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 6px 0; }
-  .spec { font-size: 11px; color: #1c1e21; text-decoration: none; }
-  .spec img { width: 100%; height: 80px; object-fit: cover; border-radius: 4px; display: block; background: #eee; }
+  .spec { font-size: 11px; color: var(--text); text-decoration: none; }
+  .spec img { width: 100%; height: 80px; object-fit: cover; border-radius: 4px; display: block; background: var(--rule); }
   .spec span { display: block; font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .reply { background: #f0f2f5; border-radius: 8px; padding: 6px 8px; margin: 6px 0; white-space: pre-wrap; }
-  .spin { display: inline-block; width: 12px; height: 12px; border: 2px solid #c9b48a; border-top-color: #5b4321;
+  .reply { background: var(--reply); border-radius: 8px; padding: 6px 8px; margin: 6px 0; white-space: pre-wrap; }
+  .spin { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--spin); border-top-color: var(--brown);
           border-radius: 50%; animation: s 0.8s linear infinite; vertical-align: -2px; }
   @keyframes s { to { transform: rotate(360deg); } }
-  a { color: #385898; }
+  a { color: var(--link); }
   `;
 
   // h("div", {class: "x", onclick: fn}, child, "text", [more])
@@ -151,7 +154,7 @@
       this.box.append(
         h("div", { class: "head" }, this.title,
           h("button", { class: "b", onclick: () => act.openOptions(), title: "Settings" }, "⚙"),
-          h("button", { class: "x", onclick: () => this.hide(), title: "Close" }, "×")),
+          h("button", { class: "x", onclick: () => { if (act.closed) act.closed(this.st); this.hide(); }, title: "Close" }, "×")),
         this.metaSec, this.visionSec, this.codexSec);
       shadow.append(this.box);
     }
@@ -165,6 +168,7 @@
       const parent = (this.act.cardParent && this.act.cardParent()) || document.body;
       if (this.host.parentNode !== parent) parent.append(this.host);
       this.box.classList.toggle("inmodal", parent !== document.body);
+      syncTheme(this.host.ownerDocument);
       this.render();
     }
 
@@ -399,5 +403,44 @@
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
   }
 
-  root.FBVUi = { createBar, Card, parseCoords, shortLabel };
+  // ------------------------------------------------------------ dark pages
+
+  // "r, g, b[, a]" from a computed color; null for transparent or unparsable.
+  function rgba(color) {
+    const m = /rgba?\(([^)]+)\)/.exec(color || "");
+    if (!m) return null;
+    const [r, g, b, a = 1] = m[1].split(/[ ,/]+/).filter(Boolean).map(Number);
+    return a < 0.5 ? null : [r, g, b];
+  }
+
+  // Is the page dark behind `el`? Reads the first real background color up the
+  // tree, so it works for the site's own dark mode and for extensions that
+  // restyle the page (Dark Reader also marks <html>).
+  function isDarkBehind(el) {
+    const doc = el.ownerDocument || document;
+    const html = doc.documentElement;
+    if (html.getAttribute("data-darkreader-scheme") === "dark") return true;
+    const view = doc.defaultView;
+    for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+      const c = rgba(view.getComputedStyle(n).backgroundColor);
+      if (c) return (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255 < 0.45;
+    }
+    return false;
+  }
+
+  // Match every button and card in the page to what's behind it. Cheap; the
+  // site scripts call it on each scan, so switching dark mode on or off follows.
+  function syncTheme(doc) {
+    doc = doc || document;
+    for (const host of doc.querySelectorAll("fbv-bar, fbv-card")) {
+      const parent = host.parentElement;
+      if (!parent) continue;
+      // In iNaturalist's modal the card's parent is the see-through modal root;
+      // the dialog's content box is what it sits on.
+      const behind = (host.nodeName === "FBV-CARD" && parent.querySelector(".modal-content")) || parent;
+      host.classList.toggle("fbv-dark", isDarkBehind(behind));
+    }
+  }
+
+  root.FBVUi = { createBar, Card, parseCoords, shortLabel, syncTheme, isDarkBehind };
 })(window);

@@ -290,6 +290,7 @@
     }
 
     function clickTool(st, tool) {
+      st.dismissed = false; // see act.closed
       syncGroupPlace(st); // the group's place may have changed since this post was decorated
       showCard(st);
       const t = st[tool];
@@ -301,6 +302,9 @@
       setDate, useCodexPlace, geocode, copy,
       savedPlaces: () => prefs.savedPlaces,
       openOptions: () => browser.runtime.sendMessage({ type: "openOptions" }),
+      // The card's × was pressed on this post: on iNaturalist it then stays closed
+      // there until its button is pressed again.
+      closed: (st) => { if (st) st.dismissed = true; },
       cardParent: () => (site.cardParent && site.cardParent()) || document.body,
     };
 
