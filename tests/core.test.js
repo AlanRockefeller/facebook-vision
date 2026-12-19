@@ -248,3 +248,20 @@ test("Vision's own re-read moving the place doesn't make Codex ask Vision twice"
     w.close();
   }
 });
+
+test("removing a thumbnail preserves photos beyond the first ten and restore resets the selection", () => {
+  const { w, core, st } = setup();
+  try {
+    const photos = Array.from({ length: 12 }, (_, i) => `https://scontent.fbcdn.net/${i}.jpg`);
+    st.info.photos = photos;
+    core.showCard(st);
+    const card = w.document.querySelector("fbv-card").shadowRoot;
+    card.querySelector(".thumbs button").click();
+    assert.deepEqual(st.info.photos, photos.slice(1));
+    assert.equal(card.querySelector(".thumbs button:last-child img").src, photos[10]);
+    [...card.querySelectorAll("button")].find((b) => b.textContent === "Restore all photos").click();
+    assert.deepEqual(st.info.photos, photos);
+  } finally {
+    w.close();
+  }
+});

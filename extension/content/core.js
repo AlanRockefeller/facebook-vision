@@ -100,7 +100,7 @@
       } else {
         if (st.info.photos.length <= 1) return;
         st.originalPhotos ||= st.info.photos;
-        st.info.photos = st.info.photos.slice(0, 10).filter((_, i) => i !== index);
+        st.info.photos = st.info.photos.filter((_, i) => i !== index);
       }
 
       // Replace active runs immediately so late replies cannot win the race.
