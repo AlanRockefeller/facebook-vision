@@ -93,11 +93,46 @@
 
     // ------------------------------------------------------------ actions
 
+    function editPhotos(st, index) {
+      if (index == null) {
+        st.info.photos = st.originalPhotos;
+        st.originalPhotos = null;
+      } else {
+        if (st.info.photos.length <= 1) return;
+        st.originalPhotos ||= st.info.photos;
+        st.info.photos = st.info.photos.slice(0, 10).filter((_, i) => i !== index);
+      }
+
+      // Replace active runs immediately so late replies cannot win the race.
+      clearTimeout(st.photoTimer);
+      const vision = st.vision.status !== "idle";
+      const codex = st.codex.status !== "idle";
+      if (vision) st.vision = { status: "running" };
+      if (codex) {
+        cancelCodex(st);
+        st.codex = { status: "running", phase: "Waiting for photo selection…" };
+      }
+      const pendingCodex = st.codex;
+      refresh(st);
+      st.photoTimer = setTimeout(() => {
+        if (vision) {
+          st.vision = idle();
+          runVision(st);
+        }
+        if (codex && st.codex === pendingCodex) {
+          st.codex = idle();
+          runCodex(st);
+        }
+      }, 1000);
+    }
+
     async function runVision(st) {
       if (st.vision.status === "running") return;
       st.vision = { status: "running", data: st.vision.data };
+      const run = st.vision;
       refresh(st, "vision");
       await reload(st, false);
+      if (st.vision !== run) return;
       applyGroupPlace(st);
       refresh(st, "meta"); // the re-read may have brought a date or more photos
       st.visionRerun = false; // this request carries the place and date as they are now
@@ -110,6 +145,7 @@
       } catch (e) {
         r = { ok: false, error: e.message || String(e) };
       }
+      if (st.vision !== run) return;
       st.vision = r && r.ok ? { status: "done", data: r.data } : { status: "error", error: (r && r.error) || "Vision failed.", needsKey: r && r.needsKey };
       // The place or date changed while this request was out: its answer is for the
       // old ones, so ask again (same client_ref, so it isn't charged twice).
@@ -299,7 +335,7 @@
 
     const act = {
       clickTool, runVision, runCodex, cancelCodex, setPlace, clearPlace, forgetGroupPlace,
-      setDate, useCodexPlace, geocode, copy,
+      editPhotos, setDate, useCodexPlace, geocode, copy,
       savedPlaces: () => prefs.savedPlaces,
       openOptions: () => browser.runtime.sendMessage({ type: "openOptions" }),
       // The card's × was pressed on this post: on iNaturalist it then stays closed

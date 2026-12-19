@@ -10,7 +10,7 @@ const EXT = path.join(__dirname, "../extension");
 const SCRIPTS = ["content/fb-dom.js", "lib/vision-view.js", "content/ui.js", "content/core.js", "content/main.js"];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-test("a date cleared on the card stays cleared when Vision re-reads the post", async () => {
+test("Vision keeps date and photo edits across post re-reads and batches removals", async () => {
   const html = fs.readFileSync(path.join(__dirname, "data/synthetic-feed.html"), "utf8");
   const dom = new JSDOM(html, { url: "https://www.facebook.com/groups/pnwmushrooms/", runScripts: "outside-only", pretendToBeVisual: true });
   const w = dom.window;
@@ -44,6 +44,20 @@ test("a date cleared on the card stays cleared when Vision re-reads the post", a
     assert.equal(visions().length, 2, "clearing the date re-runs Vision");
     assert.equal(visions()[1].date, null, "and the post's date doesn't come back");
     assert.equal(card.shadowRoot.querySelector('input[type="date"]').value, "");
+
+    const thumb = () => card.shadowRoot.querySelector(".thumbs button");
+    const menu = new w.MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    thumb().dispatchEvent(menu);
+    assert.ok(menu.defaultPrevented);
+    await sleep(500);
+    thumb().click();
+    assert.equal(thumb(), null, "the last photo cannot be removed");
+    await sleep(650);
+    assert.equal(visions().length, 2, "second removal resets the delay");
+    await sleep(450);
+    assert.equal(visions().length, 3);
+    assert.deepEqual([...visions()[2].photos], [visions()[0].photos[2]]);
+    assert.equal(visions()[2].date, null);
   } finally {
     w.close();
   }

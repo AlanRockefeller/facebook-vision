@@ -33,6 +33,9 @@
   .sec h3 .grow { flex: 1; }
   .muted { color: var(--muted); font-size: 12px; }
   .thumbs { display: flex; gap: 4px; flex-wrap: wrap; margin: 4px 0; }
+  .thumbs button { position: relative; border: 0; padding: 0; background: transparent; cursor: pointer; display: flex; }
+  .thumbs button:is(:hover, :focus-visible)::after { content: "×"; position: absolute; top: 1px; right: 1px;
+    color: #cf1010; background: white; border-radius: 50%; width: 20px; font: bold 20px/20px sans-serif; }
   .thumbs img { width: 44px; height: 44px; object-fit: cover; border-radius: 4px; border: 1px solid var(--thumb-edge); }
   .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 3px 0; }
   .row .lbl { font-weight: 600; min-width: 40px; }
@@ -197,9 +200,22 @@
       if (inat) sec.append(h("div", { class: "muted" }, link(info.url, info.heading)));
       else if (info.groupName) sec.append(h("div", { class: "muted" }, info.groupName));
       const n = info.photos.length;
-      sec.append(h("div", { class: "thumbs" }, (info.thumbs || info.photos).slice(0, 10).map((src) => h("img", { src, alt: "" }))));
+      const photos = inat ? info.thumbs || info.photos : info.photos;
+      sec.append(h("div", { class: "thumbs" }, photos.slice(0, 10).map((src, i) => {
+        const img = h("img", { src, alt: "" });
+        if (inat || n === 1) return img;
+        const remove = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          act.editPhotos(st, i);
+        };
+        return h("button", { title: "Remove photo from identification", "aria-label": `Remove photo ${i + 1} from identification`,
+          onclick: remove, oncontextmenu: remove }, img);
+      })));
+      if (st.originalPhotos) sec.append(h("button", { class: "b", onclick: () => act.editPhotos(st, null) }, "Restore all photos"));
       sec.append(h("div", { class: "muted" },
-        `${n} photo${n === 1 ? "" : "s"} in the ${inat ? "observation" : "post"}`,
+        st.originalPhotos ? `${n} of ${st.originalPhotos.length} photos selected` :
+          `${n} photo${n === 1 ? "" : "s"} in the ${inat ? "observation" : "post"}`,
         info.hiddenCount ? ` (Facebook didn't load ${info.hiddenCount} more; open the post to include them)` : ""));
       const nc = info.comments.length;
       sec.append(h("div", { class: "muted", title: info.text || "" },
