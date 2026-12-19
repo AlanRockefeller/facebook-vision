@@ -12,6 +12,8 @@
     if (expand && Dom.expandSeeMore(st.unit)) await sleep(600);
     const info = Dom.postInfo(st.unit);
     if (info.photos.length) {
+      // Keep the edited set fixed, even if Facebook loads more photos.
+      if (st.originalPhotos) info.photos = st.info.photos;
       info.postId = st.id;
       st.info = info;
       // The post's date replaces the "today" fallback, or fills an empty date,
