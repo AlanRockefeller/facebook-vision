@@ -90,6 +90,7 @@ The read-only sandbox alone isn't enough: it still lets commands read any file o
    - Run `host/install-host.sh`.
    - It writes `fbvision_codex.json` into `~/.mozilla/native-messaging-hosts/` and `~/.config/mozilla/native-messaging-hosts/` for Firefox, and into `~/.config/chromium/NativeMessagingHosts/` (plus Chrome, Brave, Edge and Vivaldi if their profile folders exist) for Chromium.
    - It records where `codex` is.
+   - `host/install-host.sh --firefox-only` registers it for Firefox only and removes the Chromium registrations; `--uninstall` removes them all.
    - Run it again if you move this folder.
 2. **Extension:**
    - **Day to day:** sign it (below) and open the `.xpi` in Firefox.
@@ -117,7 +118,7 @@ Bump `version` in `extension/manifest.json` before each signing. Mozilla won't s
 
 `extension/manifest.json` is Firefox's (Manifest V2). `scripts/build-chromium.js` copies `extension/` to `dist/chromium/` and writes a Manifest V3 manifest from it: hosts go to `host_permissions`, `browser_action` becomes `action`, and the background scripts load in a service worker (`sw.js`). `extension/compat.js` makes `browser` an alias of `chrome` there, so the shared code stays the same.
 
-The manifest's `key` fixes the Chromium extension id at `nfnplojbhjkbjbpppacehfoilaofoald`, which `host/install-host.sh` lets start the helper. The private half of that key is only needed to pack a `.crx` and isn't in the repo.
+The manifest's `key` fixes the Chromium extension id at `nfnplojbhjkbjbpppacehfoilaofoald`, which `host/install-host.sh` lets start the helper. The private half of that key is only needed to pack a `.crx` and isn't in the repo. Because the key is public, any unpacked extension someone loads into your Chromium profile with that key gets the same id and can use the helper. The same is true in Firefox, where a temporary add-on can claim any id. Either way it needs developer mode and access to your profile. If you don't use Chromium, run `host/install-host.sh --firefox-only`.
 
 ## Develop
 

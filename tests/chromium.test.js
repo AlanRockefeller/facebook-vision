@@ -40,6 +40,35 @@ test("Chromium build: MV3 manifest from Firefox's, every referenced file present
   }
 });
 
+test("Chromium build: refuses destinations it would wreck (checked without building)", () => {
+  const { checkDestination } = require("../scripts/build-chromium.js");
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), "fbv-other-"));
+  fs.writeFileSync(path.join(other, "keep.txt"), "mine");
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), "fbv-empty-"));
+  try {
+    assert.throws(() => checkDestination(EXT), /contains extension/);
+    assert.throws(() => checkDestination(path.join(__dirname, "..")), /contains extension/);
+    assert.throws(() => checkDestination("/"), /contains extension/);
+    assert.throws(() => checkDestination(path.join(EXT, "dist")), /inside extension/);
+    assert.throws(() => checkDestination(other), /aren't an earlier Chromium build/);
+    assert.doesNotThrow(() => checkDestination(empty));
+    assert.doesNotThrow(() => checkDestination(path.join(empty, "not-yet")));
+  } finally {
+    fs.rmSync(other, { recursive: true, force: true });
+    fs.rmSync(empty, { recursive: true, force: true });
+  }
+});
+
+test("Chromium build: replaces an earlier build", () => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), "fbv-rebuild-"));
+  try {
+    build(out);
+    assert.equal(build(out), out);
+  } finally {
+    fs.rmSync(out, { recursive: true, force: true });
+  }
+});
+
 test("Chromium build: the key gives the id that install-host.sh allows", () => {
   const { KEY } = require("../scripts/build-chromium.js");
   const der = Buffer.from(KEY, "base64");
