@@ -151,6 +151,8 @@
     if (!t || t.nodeType !== 1) return false;
     if (t.isContentEditable) return true;
     const tag = t.tagName;
+    // The closed card hides its input from the window capture listener.
+    if (tag === "FBV-CARD") return true;
     if (tag === "TEXTAREA" || tag === "SELECT") return true;
     if (tag === "INPUT") return !/^(button|checkbox|radio|submit|reset|range|color|file|image)$/i.test(t.type || "");
     return false;

@@ -9,10 +9,13 @@
   // Re-read the post (Facebook may have loaded more, or "See more" expanded).
   async function reload(st, expand) {
     if (!st.unit || !st.unit.isConnected) return;
+    // Facebook can recycle a feed element while a rerun is queued.
+    if (expand && Dom.postInfo(st.unit).postId !== st.id) return;
     if (expand && Dom.expandSeeMore(st.unit)) await sleep(600);
     const info = Dom.postInfo(st.unit);
-    if (info.photos.length) {
-      info.postId = st.id;
+    if (info.postId === st.id && info.photos.length) {
+      // Keep the edited set fixed, even if Facebook loads more photos.
+      if (st.originalPhotos) info.photos = st.info.photos;
       st.info = info;
       // The post's date replaces the "today" fallback, or fills an empty date,
       // but never a date you set or cleared on the card.
