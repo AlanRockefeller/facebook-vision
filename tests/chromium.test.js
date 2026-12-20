@@ -1,0 +1,88 @@
+// The Chromium (MV3) build, and the background script under Chromium's rules: no
+// document, and onMessage replies through sendResponse.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const vm = require("node:vm");
+const { build } = require("../scripts/build-chromium.js");
+
+const EXT = path.join(__dirname, "../extension");
+const FF = JSON.parse(fs.readFileSync(path.join(EXT, "manifest.json"), "utf8"));
+
+test("Chromium build: MV3 manifest from Firefox's, every referenced file present", () => {
+  const out = build(fs.mkdtempSync(path.join(os.tmpdir(), "fbv-chromium-")));
+  try {
+    const m = JSON.parse(fs.readFileSync(path.join(out, "manifest.json"), "utf8"));
+    assert.equal(m.manifest_version, 3);
+    assert.equal(m.version, FF.version);
+    assert.deepEqual(m.permissions, ["storage", "nativeMessaging"]);
+    assert.ok(m.host_permissions.includes("https://vision.mycomap.org/*"));
+    assert.equal(m.host_permissions.length + m.permissions.length, FF.permissions.length);
+    assert.equal(m.browser_specific_settings, undefined);
+    assert.deepEqual(m.action, FF.browser_action);
+    assert.equal(m.background.service_worker, "sw.js");
+    m.content_scripts.forEach((cs, i) => {
+      assert.deepEqual(cs.js, ["compat.js", ...FF.content_scripts[i].js]);
+      assert.deepEqual(cs.matches, FF.content_scripts[i].matches);
+    });
+    const sw = fs.readFileSync(path.join(out, "sw.js"), "utf8");
+    const imported = JSON.parse("[" + sw.match(/importScripts\((.*)\)/)[1] + "]");
+    assert.deepEqual(imported, ["compat.js", ...FF.background.scripts]);
+    const files = [...imported, ...m.content_scripts.flatMap((cs) => cs.js), m.options_ui.page, ...Object.values(m.icons)];
+    for (const f of files) assert.ok(fs.existsSync(path.join(out, f)), f);
+    assert.match(fs.readFileSync(path.join(out, "options.html"), "utf8"), /<script src="compat.js"><\/script>\s*<script src="options.js">/);
+  } finally {
+    fs.rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test("Chromium build: the key gives the id that install-host.sh allows", () => {
+  const { KEY } = require("../scripts/build-chromium.js");
+  const der = Buffer.from(KEY, "base64");
+  const hex = require("node:crypto").createHash("sha256").update(der).digest("hex").slice(0, 32);
+  const id = [...hex].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join("");
+  assert.match(fs.readFileSync(path.join(__dirname, "../host/install-host.sh"), "utf8"), new RegExp(`CHROME_ID="${id}"`));
+});
+
+function loadWorker() {
+  // A service-worker-like global: chrome.* but no browser and no document.
+  const listeners = {};
+  const ev = (name) => ({ addListener: (f) => (listeners[name] = f) });
+  const chrome = {
+    storage: { local: { get: async () => ({}) } },
+    runtime: { onConnect: ev("connect"), onMessage: ev("message"), openOptionsPage: async () => {}, getPlatformInfo: async () => ({}) },
+    action: { onClicked: ev("action") },
+  };
+  const fetched = [];
+  const ctx = {
+    chrome,
+    console,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    encodeURIComponent,
+    fetch: async (url) => {
+      fetched.push(url);
+      return { ok: true, json: async () => [{ display_name: "Santa Cruz", lat: "36.97", lon: "-122.03" }] };
+    },
+  };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  for (const f of ["compat.js", ...FF.background.scripts]) vm.runInContext(fs.readFileSync(path.join(EXT, f), "utf8"), ctx, { filename: f });
+  return { listeners, fetched, ctx };
+}
+
+test("background in a Chromium worker: replies through sendResponse and returns true", async () => {
+  const { listeners, fetched } = loadWorker();
+  assert.ok(listeners.action, "action.onClicked used when browserAction is absent");
+  const reply = await new Promise((resolve) => {
+    const kept = listeners.message({ type: "geocode", q: "Santa Cruz" }, {}, resolve);
+    assert.equal(kept, true, "keeps the channel open for an async reply");
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(reply)), { ok: true, results: [{ label: "Santa Cruz", lat: 36.97, lng: -122.03 }] });
+  assert.match(fetched[0], /nominatim/);
+  assert.equal(listeners.message({ type: "nonsense" }, {}, () => assert.fail("no reply expected")), false);
+});
