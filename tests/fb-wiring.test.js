@@ -57,7 +57,11 @@ test("Vision keeps date and photo edits across post re-reads and batches removal
     assert.equal(thumb(), null, "the last photo cannot be removed");
     await sleep(650);
     assert.equal(visions().length, 2, "second removal resets the delay");
+    const unit = w.document.querySelector('[aria-posinset="1"]');
+    unit.querySelector('a[href*="/posts/"]').href = "/groups/pnwmushrooms/posts/123456789/";
+    unit.querySelector('[data-ad-rendering-role="story_message"]').textContent = "Another post";
     await sleep(450);
+    assert.match(cardRoot(card).textContent, /Found under Doug fir/, "ignore context from a recycled feed element");
     assert.equal(visions().length, 3);
     assert.deepEqual([...visions()[2].photos], [visions()[0].photos[2]]);
     assert.equal(visions()[2].date, null);

@@ -104,7 +104,14 @@ test("Identify: button in the modal header, card inside the modal, follows next/
     // Typing in the card must not reach iNat's keyboard shortcuts on document.
     let leaked = 0;
     doc.addEventListener("keydown", () => leaked++);
-    cardRoot(card).querySelector("input").dispatchEvent(new w.KeyboardEvent("keydown", { key: "a", bubbles: true, composed: true }));
+    const root = cardRoot(doc.querySelector("fbv-card"));
+    [...root.querySelectorAll("button")].find((b) => ["Change", "Set"].includes(b.textContent)).click();
+    const place = root.querySelector('input[type="text"]');
+    for (const key of ["a", "v", "C"]) {
+      const ev = new w.KeyboardEvent("keydown", { key, shiftKey: key === "C", bubbles: true, composed: true, cancelable: true });
+      assert.ok(place.isConnected);
+      assert.ok(place.dispatchEvent(ev), `typing ${key} must not activate a shortcut`);
+    }
     assert.equal(leaked, 0);
 
     // An observation that fails to load: no button, and the previous card stays hidden.
