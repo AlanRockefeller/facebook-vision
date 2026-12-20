@@ -4,6 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { captureCards, cardRoot } = require("./card-root");
 const { JSDOM } = require("jsdom");
 const Inat = require("../extension/lib/inat.js");
 
@@ -35,6 +36,7 @@ function setup(obs) {
     },
   };
   w.console.info = () => {};
+  captureCards(w);
   for (const f of SCRIPTS) w.eval(fs.readFileSync(path.join(EXT, f), "utf8"));
   return { w, doc: w.document, sent };
 }
@@ -63,8 +65,8 @@ test("Identify: button in the modal header, card inside the modal, follows next/
     assert.deepEqual([v.place.lat, v.place.lng], [37.0412, -122.0631]);
     assert.equal(v.date, "2026-11-28");
     assert.match(v.photos[0], /photos\/11\/large\.jpg$/);
-    assert.ok(card.shadowRoot.querySelector(".card.inmodal"));
-    assert.match(card.shadowRoot.textContent, /Observation 1234567/);
+    assert.ok(cardRoot(card).querySelector(".card.inmodal"));
+    assert.match(cardRoot(card).textContent, /Observation 1234567/);
 
     // Next observation: React reuses the modal and changes the link. Nothing has
     // run on it, so the card goes away and only its button shows.
@@ -83,12 +85,12 @@ test("Identify: button in the modal header, card inside the modal, follows next/
     goTo(doc, "1234567");
     await sleep(2000);
     assert.ok(doc.querySelector("fbv-card"), "card back on the observation Vision ran on");
-    assert.match(card.shadowRoot.textContent, /Observation 1234567/);
-    assert.match(card.shadowRoot.textContent, /fake vision/);
+    assert.match(cardRoot(card).textContent, /Observation 1234567/);
+    assert.match(cardRoot(card).textContent, /fake vision/);
     assert.equal(fetches(), before);
 
     // Closed with ×: it stays closed there, through next and back...
-    card.shadowRoot.querySelector("button.x").click();
+    cardRoot(card).querySelector("button.x").click();
     goTo(doc, "7654321");
     await sleep(600);
     goTo(doc, "1234567");
@@ -102,7 +104,7 @@ test("Identify: button in the modal header, card inside the modal, follows next/
     // Typing in the card must not reach iNat's keyboard shortcuts on document.
     let leaked = 0;
     doc.addEventListener("keydown", () => leaked++);
-    card.shadowRoot.querySelector("input").dispatchEvent(new w.KeyboardEvent("keydown", { key: "a", bubbles: true, composed: true }));
+    cardRoot(card).querySelector("input").dispatchEvent(new w.KeyboardEvent("keydown", { key: "a", bubbles: true, composed: true }));
     assert.equal(leaked, 0);
 
     // An observation that fails to load: no button, and the previous card stays hidden.
@@ -197,7 +199,7 @@ test("keys: v opens Vision, Shift+C opens Codex, Identify sees neither; c is lef
     assert.deepEqual(identifySaw, [], "Identify never saw v");
 
     // Loaded now: v runs at once, with no wait.
-    doc.querySelector("fbv-card").shadowRoot.querySelector("button.x").click();
+    cardRoot(doc.querySelector("fbv-card")).querySelector("button.x").click();
     press("v");
     await sleep(20);
     assert.ok(doc.querySelector("fbv-card"), "v reopens the card at once");

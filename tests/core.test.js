@@ -4,6 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { captureCards, cardRoot } = require("./card-root");
 const { JSDOM } = require("jsdom");
 
 const EXT = path.join(__dirname, "../extension");
@@ -29,6 +30,7 @@ function setup(site, stored) {
   };
   const connects = [];
   const storageListeners = [];
+  captureCards(w);
   for (const src of SCRIPTS) w.eval(src);
   const core = w.FBVCore.makeCore(site || {});
   const post = (id, groupId) => core.newState({ postId: id, photos: ["https://scontent.fbcdn.net/a.jpg"], date: "2026-12-01", text: "", comments: [], groupId: groupId || "" }, null);
@@ -197,7 +199,7 @@ test("Codex's re-read moving the place or date re-runs the Vision answer shown",
     vision[0].resolve({ ok: true, data: ANSWER });
     await tick();
     assert.equal(st.vision.status, "done");
-    const vsec = () => [...w.document.querySelector("fbv-card").shadowRoot.querySelectorAll(".sec")].find((s) => /MycoMap Vision/.test(s.textContent));
+    const vsec = () => [...cardRoot(w.document.querySelector("fbv-card")).querySelectorAll(".sec")].find((s) => /MycoMap Vision/.test(s.textContent));
     assert.match(vsec().textContent, /Panaeolus/);
     assert.equal(vsec().querySelector(".prev"), null, "a finished answer isn't marked old");
 
@@ -255,12 +257,31 @@ test("removing a thumbnail preserves photos beyond the first ten and restore res
     const photos = Array.from({ length: 12 }, (_, i) => `https://scontent.fbcdn.net/${i}.jpg`);
     st.info.photos = photos;
     core.showCard(st);
-    const card = w.document.querySelector("fbv-card").shadowRoot;
+    const card = cardRoot(w.document.querySelector("fbv-card"));
     card.querySelector(".thumbs button").click();
     assert.deepEqual(st.info.photos, photos.slice(1));
     assert.equal(card.querySelector(".thumbs button:last-child img").src, photos[10]);
     [...card.querySelectorAll("button")].find((b) => b.textContent === "Restore all photos").click();
     assert.deepEqual(st.info.photos, photos);
+  } finally {
+    w.close();
+  }
+});
+
+test("a late Vision response cannot overwrite the edited photo result", async () => {
+  const { w, core, st, vision } = setup();
+  try {
+    st.info.photos = ["a", "b"];
+    const first = core.act.runVision(st);
+    await tick();
+    core.act.editPhotos(st, 0);
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    assert.deepEqual(vision[1].msg.photos, ["b"]);
+    vision[1].resolve({ ok: true, data: { answer: "new" } });
+    await tick();
+    vision[0].resolve({ ok: true, data: { answer: "old" } });
+    await first;
+    assert.equal(st.vision.data.answer, "new");
   } finally {
     w.close();
   }

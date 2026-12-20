@@ -41,6 +41,7 @@
   .row .lbl { font-weight: 600; min-width: 40px; }
   button.b { all: unset; cursor: pointer; font-size: 12px; padding: 2px 8px; border: 1px solid var(--border); border-radius: 12px;
              color: var(--text); background: var(--btn); }
+  button.b:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
   button.b:hover { background: var(--btn-hover); }
   button.b.primary { background: var(--brown); color: var(--on-brown); border-color: var(--brown); }
   input[type=text], input[type=date] { font-size: 12.5px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px;
@@ -92,9 +93,9 @@
     return el;
   }
 
-  function shadowHost(tag) {
+  function shadowHost(tag, mode = "open") {
     const host = document.createElement(tag);
-    const shadow = host.attachShadow({ mode: "open" });
+    const shadow = host.attachShadow({ mode });
     shadow.append(h("style", {}, CSS));
     return { host, shadow };
   }
@@ -144,7 +145,7 @@
       this.st = null;
       this.editing = false;
       this.picks = null; // geocoder results while editing
-      const { host, shadow } = shadowHost("fbv-card");
+      const { host, shadow } = shadowHost("fbv-card", "closed");
       this.host = host;
       this.shadow = shadow;
       // Keep Facebook's keyboard shortcuts away from our inputs.
