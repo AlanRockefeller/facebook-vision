@@ -12,8 +12,10 @@ const EXT = path.join(__dirname, "../extension");
 const FF = JSON.parse(fs.readFileSync(path.join(EXT, "manifest.json"), "utf8"));
 
 test("Chromium build: MV3 manifest from Firefox's, every referenced file present", () => {
-  const out = build(fs.mkdtempSync(path.join(os.tmpdir(), "fbv-chromium-")));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fbv-chromium-"));
+  const out = build(tmp);
   try {
+    assert.equal(out, tmp, "builds where it's told, not into dist/chromium");
     const m = JSON.parse(fs.readFileSync(path.join(out, "manifest.json"), "utf8"));
     assert.equal(m.manifest_version, 3);
     assert.equal(m.version, FF.version);
