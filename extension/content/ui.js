@@ -143,15 +143,15 @@
     constructor(act) {
       this.act = act;
       this.st = null;
-      this.editing = false;
-      this.picks = null; // geocoder results while editing
       const { host, shadow } = shadowHost("fbv-card", "closed");
       this.host = host;
       this.shadow = shadow;
       // Keep Facebook's keyboard shortcuts away from our inputs.
       for (const ev of ["keydown", "keyup", "keypress"]) host.addEventListener(ev, (e) => e.stopPropagation());
       this.box = h("div", { class: "card" });
-      this.metaSec = h("div", { class: "sec" });
+      this.metaSec = h("div", {});
+      this.placeSec = h("div", {});
+      this.dateSec = h("div", {});
       this.visionSec = h("div", { class: "sec" });
       this.codexSec = h("div", { class: "sec" });
       this.title = h("span", { class: "title" }, /inaturalist/.test(location.hostname) ? "🍄 Vision" : "Facebook Vision");
@@ -159,15 +159,11 @@
         h("div", { class: "head" }, this.title,
           h("button", { class: "b", onclick: () => act.openOptions(), title: "Settings" }, "⚙"),
           h("button", { class: "x", onclick: () => { if (act.closed) act.closed(this.st); this.hide(); }, title: "Close" }, "×")),
-        this.metaSec, this.visionSec, this.codexSec);
+        h("div", { class: "sec" }, this.metaSec, this.placeSec, this.dateSec), this.visionSec, this.codexSec);
       shadow.append(this.box);
     }
 
     show(st) {
-      if (this.st !== st) {
-        this.editing = false;
-        this.picks = null;
-      }
       this.st = st;
       const parent = (this.act.cardParent && this.act.cardParent()) || document.body;
       if (this.host.parentNode !== parent) parent.append(this.host);
@@ -177,6 +173,7 @@
     }
 
     hide() {
+      this.placePost = null;
       this.host.remove();
       this.st = null;
     }
@@ -226,23 +223,18 @@
 
       // place
       const p = st.place;
-      const srcName = { group: "group default", typed: "you", saved: "saved", codex: "from Codex", coords: "coordinates", inat: "observation" };
-      const placeRow = h("div", { class: "row" }, h("span", { class: "lbl" }, "Place"));
-      if (p) {
-        placeRow.append(h("span", {}, shortLabel(p.label)), h("span", { class: "muted" }, `(${srcName[p.source] || p.source})`));
-      } else placeRow.append(h("span", { class: "muted" }, "none (Vision uses photos and date only)"));
-      if (!this.editing) placeRow.append(h("button", { class: "b", onclick: () => { this.editing = true; this.renderMeta(); } }, p ? "Change" : "Set"));
-      if (p) placeRow.append(h("button", { class: "b", onclick: () => act.clearPlace(st) }, "Clear"));
-      if (p && p.source === "group" && info.groupId) {
-        placeRow.append(h("button", { class: "b", onclick: () => act.forgetGroupPlace(st) }, "Stop using for this group"));
+      // Leave an in-progress lookup and its focus intact during photo/date refreshes.
+      const placeKey = JSON.stringify(p);
+      if (this.placePost !== st || this.displayedPlace !== placeKey) {
+        this.placePost = st;
+        this.displayedPlace = placeKey;
+        this.placeSec.replaceChildren(this.placeEditor());
       }
-      sec.append(placeRow);
-      if (this.editing) sec.append(this.placeEditor());
 
       // date
       const date = h("input", { type: "date", value: st.date || "" });
       date.addEventListener("change", () => act.setDate(st, date.value || null));
-      sec.append(h("div", { class: "row" }, h("span", { class: "lbl" }, "Date"), date,
+      this.dateSec.replaceChildren(h("div", { class: "row" }, h("span", { class: "lbl" }, "Date"), date,
         h("span", { class: "muted" }, st.date ? ({ post: "(post date)", observed: "(observed)", today: "(today)" }[st.dateFrom] || "") : "(none: not sent)"),
         !st.date ? h("button", { class: "b", onclick: () => act.setDate(st, today()) }, "Today") : null));
     }
@@ -250,23 +242,47 @@
     placeEditor() {
       const st = this.st, act = this.act;
       const wrap = h("div", {});
-      const input = h("input", { type: "text", placeholder: "Place name, or lat, lng" });
+      const p = st.place;
+      const input = h("input", { type: "text", "aria-label": "Place", value: p ? p.label : "", placeholder: "Place name, or lat, lng" });
+      const options = h("div", { hidden: true });
+      const row = h("div", { class: "row" }, h("span", { class: "lbl" }, "Place"), input);
+      if (p) {
+        const sources = { group: "group default", typed: "you", saved: "saved", codex: "from Codex", coords: "coordinates", inat: "observation" };
+        row.append(h("span", { class: "muted" }, `(${sources[p.source] || p.source})`),
+          h("button", { class: "b", onclick: () => act.clearPlace(st) }, "Clear"));
+        if (p.source === "group" && st.info.groupId) {
+          row.append(h("button", { class: "b", onclick: () => act.forgetGroupPlace(st) }, "Stop using for this group"));
+        }
+      }
+      wrap.append(row, options);
+      input.addEventListener("focus", () => {
+        if (options.hidden) input.select();
+        options.hidden = false;
+      });
+      const cancel = () => wrap.replaceWith(this.placeEditor());
       const groupBox = h("input", { type: "checkbox" });
       const saveBox = h("input", { type: "checkbox" });
       const status = h("div", { class: "muted" });
       const picksEl = h("div", { class: "picks" });
       const choose = (place) => {
-        this.editing = false;
-        this.picks = null;
+        this.placePost = null;
         act.setPlace(st, place, { group: groupBox.checked, save: saveBox.checked });
       };
+      let lookup = 0;
+      input.addEventListener("input", () => {
+        lookup++;
+        status.textContent = "";
+        picksEl.replaceChildren();
+      });
       const find = async () => {
         const q = input.value.trim();
         if (!q) return;
         const coords = parseCoords(q);
         if (coords) return choose({ label: `${coords.lat}, ${coords.lng}`, lat: coords.lat, lng: coords.lng, source: "coords" });
         status.textContent = "Looking up…";
+        const request = ++lookup;
         const r = await act.geocode(q);
+        if (request !== lookup || !wrap.isConnected) return;
         if (!r.ok) {
           status.textContent = r.error;
           return;
@@ -275,22 +291,24 @@
         picksEl.replaceChildren(...r.results.map((x) =>
           h("button", { class: "b", onclick: () => choose({ ...x, source: "typed" }) }, x.label)));
       };
-      input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); find(); } });
-      wrap.append(h("div", { class: "row" }, input,
+      input.addEventListener("keydown", (e) => {
+        if (e.isComposing) return;
+        if (e.key === "Enter") { e.preventDefault(); find(); }
+        if (e.key === "Escape") { e.preventDefault(); cancel(); }
+      });
+      options.append(h("div", { class: "row" },
         h("button", { class: "b primary", onclick: find }, "Find"),
-        h("button", { class: "b", onclick: () => { this.editing = false; this.renderMeta(); } }, "Cancel")));
-      wrap.append(status, picksEl);
+        h("button", { class: "b", onclick: cancel }, "Cancel")), status, picksEl);
       const saved = act.savedPlaces();
       if (saved.length) {
-        wrap.append(h("div", { class: "muted" }, "Saved places:"),
+        options.append(h("div", { class: "muted" }, "Saved places:"),
           h("div", { class: "row" }, saved.map((x) => h("button", { class: "b", onclick: () => choose({ ...x, source: "saved" }) }, shortLabel(x.label)))));
       }
       if (st.info.groupId) {
-        wrap.append(h("label", { class: "row muted" }, groupBox,
+        options.append(h("label", { class: "row muted" }, groupBox,
           `Use for every post in ${st.info.groupName ? "“" + st.info.groupName + "”" : "this group"}`));
       }
-      wrap.append(h("label", { class: "row muted" }, saveBox, "Add to my saved places"));
-      setTimeout(() => input.focus(), 0);
+      options.append(h("label", { class: "row muted" }, saveBox, "Add to my saved places"));
       return wrap;
     }
 

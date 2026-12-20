@@ -286,3 +286,28 @@ test("a late Vision response cannot overwrite the edited photo result", async ()
     w.close();
   }
 });
+
+test("Place accepts direct typing, survives a refresh and selects the current value for replacement", () => {
+  const { w, core, st } = setup();
+  try {
+    core.showCard(st);
+    const root = cardRoot(w.document.querySelector("fbv-card"));
+    const field = () => root.querySelector('input[aria-label="Place"]');
+    const press = (key) => field().dispatchEvent(new w.KeyboardEvent("keydown", { key, bubbles: true }));
+    field().focus();
+    field().value = "45, -122";
+    core.refresh(st, "meta");
+    assert.equal(root.activeElement, field());
+    press("Enter");
+    assert.equal(st.place.lat, 45);
+    field().focus();
+    assert.equal(field().value, "45, -122");
+    assert.equal(field().selectionStart, 0);
+    assert.equal(field().selectionEnd, field().value.length);
+    field().value = "another place";
+    press("Escape");
+    assert.equal(field().value, "45, -122");
+  } finally {
+    w.close();
+  }
+});

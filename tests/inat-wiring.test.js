@@ -105,8 +105,8 @@ test("Identify: button in the modal header, card inside the modal, follows next/
     let leaked = 0;
     doc.addEventListener("keydown", () => leaked++);
     const root = cardRoot(doc.querySelector("fbv-card"));
-    [...root.querySelectorAll("button")].find((b) => ["Change", "Set"].includes(b.textContent)).click();
     const place = root.querySelector('input[type="text"]');
+    place.focus();
     for (const key of ["a", "v", "C"]) {
       const ev = new w.KeyboardEvent("keydown", { key, shiftKey: key === "C", bubbles: true, composed: true, cancelable: true });
       assert.ok(place.isConnected);
