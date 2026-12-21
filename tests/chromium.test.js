@@ -59,6 +59,18 @@ test("Chromium build: refuses destinations it would wreck (checked without build
     fs.unlinkSync(path.join(empty, "link"));
     assert.throws(() => checkDestination(other), /aren't an earlier Chromium build/);
     assert.doesNotThrow(() => checkDestination(empty));
+    // Only empty folders inside is still somebody's tree, not an empty folder.
+    const dirsOnly = path.join(empty, "dirs-only");
+    fs.mkdirSync(path.join(dirsOnly, "notes", "drafts"), { recursive: true });
+    assert.throws(() => checkDestination(dirsOnly), /aren't an earlier Chromium build/);
+    // Symlink loops are listed, not followed.
+    const loops = path.join(empty, "loops");
+    fs.mkdirSync(loops);
+    fs.symlinkSync(".", path.join(loops, "a"));
+    fs.symlinkSync(".", path.join(loops, "b"));
+    assert.throws(() => checkDestination(loops), /aren't an earlier Chromium build/);
+    fs.rmSync(dirsOnly, { recursive: true, force: true });
+    fs.rmSync(loops, { recursive: true, force: true });
     assert.doesNotThrow(() => checkDestination(path.join(empty, "not-yet")));
   } finally {
     fs.rmSync(other, { recursive: true, force: true });
@@ -73,6 +85,9 @@ test("Chromium build: replaces an earlier build, but not files added to it", () 
     build(out);
     assert.equal(build(out), out);
     assert.deepEqual(fs.readdirSync(parent), ["chromium"], "no temporary folders left");
+    fs.mkdirSync(path.join(out, "drafts"));
+    assert.throws(() => build(out), /didn't write drafts\//);
+    fs.rmdirSync(path.join(out, "drafts"));
     fs.writeFileSync(path.join(out, "notes.txt"), "mine");
     assert.throws(() => build(out), /didn't write notes\.txt/);
     assert.equal(fs.readFileSync(path.join(out, "notes.txt"), "utf8"), "mine");

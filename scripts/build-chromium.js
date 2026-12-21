@@ -58,11 +58,21 @@ function realPath(p) {
   return path.join(fs.realpathSync(cur), ...tail);
 }
 
+// Every entry under dir, folders ending in "/". Symlinks are listed, never followed.
 function filesIn(dir) {
-  return fs.readdirSync(dir, { recursive: true, withFileTypes: true })
-    .filter((d) => !d.isDirectory())
-    .map((d) => path.relative(dir, path.join(d.parentPath, d.name)))
-    .sort();
+  const out = [];
+  (function walk(rel) {
+    for (const d of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
+      const p = rel ? rel + "/" + d.name : d.name;
+      if (d.isDirectory()) {
+        out.push(p + "/");
+        walk(p);
+      } else {
+        out.push(p);
+      }
+    }
+  })("");
+  return out.sort();
 }
 
 // The build replaces its destination, so refuse any folder that holds the
@@ -89,6 +99,8 @@ function checkDestination(out) {
     /* not an earlier build */
   }
   if (!written) throw new Error(`refusing to build into ${out}: it has files that aren't an earlier Chromium build`);
+  // Folders that hold files the build wrote are its own too (older lists named files only).
+  for (const f of [...written]) for (let i = f.indexOf("/"); i !== -1 && i < f.length - 1; i = f.indexOf("/", i + 1)) written.add(f.slice(0, i + 1));
   const extra = present.filter((f) => f !== LIST && !written.has(f));
   if (extra.length) throw new Error(`refusing to build into ${out}: the build didn't write ${extra.slice(0, 3).join(", ")}`);
 }
@@ -112,12 +124,25 @@ function build(out = OUT) {
         `importScripts(${scripts.map((s) => JSON.stringify(s)).join(", ")});\n`,
     );
     fs.writeFileSync(path.join(tmp, LIST), JSON.stringify(filesIn(tmp)) + "\n");
-    fs.rmSync(out, { recursive: true, force: true }); // checked above: missing, empty, or only our files
-    fs.renameSync(tmp, out);
   } catch (e) {
     fs.rmSync(tmp, { recursive: true, force: true });
     throw e;
   }
+  // Swap: move the old build aside, put the new one in place, and only then
+  // delete the old one; put it back if the new one can't go in.
+  let old = null;
+  if (fs.existsSync(out)) {
+    old = path.join(path.dirname(out), `.${path.basename(out)}.old-${process.pid}-${Date.now()}`);
+    fs.renameSync(out, old);
+  }
+  try {
+    fs.renameSync(tmp, out);
+  } catch (e) {
+    if (old) fs.renameSync(old, out);
+    fs.rmSync(tmp, { recursive: true, force: true });
+    throw e;
+  }
+  if (old) fs.rmSync(old, { recursive: true, force: true }); // checked above: empty or only our files
   return out;
 }
 
