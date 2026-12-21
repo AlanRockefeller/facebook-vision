@@ -34,6 +34,7 @@ test("Chromium build: MV3 manifest from Firefox's, every referenced file present
     assert.deepEqual(imported, ["compat.js", ...FF.background.scripts]);
     const files = [...imported, ...m.content_scripts.flatMap((cs) => cs.js), m.options_ui.page, ...Object.values(m.icons)];
     for (const f of files) assert.ok(fs.existsSync(path.join(out, f)), f);
+    assert.ok(!fs.readdirSync(out).some((f) => f.startsWith(".") && f !== ".build-files.json"), "no dotfiles copied");
     assert.match(fs.readFileSync(path.join(out, "options.html"), "utf8"), /<script src="compat.js"><\/script>\s*<script src="options.js">/);
   } finally {
     fs.rmSync(out, { recursive: true, force: true });
@@ -50,6 +51,12 @@ test("Chromium build: refuses destinations it would wreck (checked without build
     assert.throws(() => checkDestination(path.join(__dirname, "..")), /contains extension/);
     assert.throws(() => checkDestination("/"), /contains extension/);
     assert.throws(() => checkDestination(path.join(EXT, "dist")), /inside extension/);
+    assert.throws(() => checkDestination(path.join(EXT, "..cache")), /inside extension/);
+    // A symlink to the repo is the repo.
+    fs.symlinkSync(path.join(__dirname, ".."), path.join(empty, "link"));
+    assert.throws(() => checkDestination(path.join(empty, "link")), /contains extension/);
+    assert.throws(() => checkDestination(path.join(empty, "link", "extension", "x")), /inside extension/);
+    fs.unlinkSync(path.join(empty, "link"));
     assert.throws(() => checkDestination(other), /aren't an earlier Chromium build/);
     assert.doesNotThrow(() => checkDestination(empty));
     assert.doesNotThrow(() => checkDestination(path.join(empty, "not-yet")));
@@ -59,13 +66,19 @@ test("Chromium build: refuses destinations it would wreck (checked without build
   }
 });
 
-test("Chromium build: replaces an earlier build", () => {
-  const out = fs.mkdtempSync(path.join(os.tmpdir(), "fbv-rebuild-"));
+test("Chromium build: replaces an earlier build, but not files added to it", () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), "fbv-rebuild-"));
+  const out = path.join(parent, "chromium");
   try {
     build(out);
     assert.equal(build(out), out);
+    assert.deepEqual(fs.readdirSync(parent), ["chromium"], "no temporary folders left");
+    fs.writeFileSync(path.join(out, "notes.txt"), "mine");
+    assert.throws(() => build(out), /didn't write notes\.txt/);
+    assert.equal(fs.readFileSync(path.join(out, "notes.txt"), "utf8"), "mine");
+    assert.ok(fs.existsSync(path.join(out, "manifest.json")), "refused build leaves the old one");
   } finally {
-    fs.rmSync(out, { recursive: true, force: true });
+    fs.rmSync(parent, { recursive: true, force: true });
   }
 });
 
