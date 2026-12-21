@@ -108,7 +108,7 @@ function checkDestination(out) {
 // Builds into a new sibling folder, then swaps it in, so a failed build leaves
 // the old one untouched and leaves nothing behind.
 function build(out = OUT) {
-  out = path.resolve(out);
+  out = realPath(out); // a symlinked destination means its target, for checks and the swap alike
   checkDestination(out);
   const ff = JSON.parse(fs.readFileSync(path.join(SRC, "manifest.json"), "utf8"));
   fs.mkdirSync(path.dirname(out), { recursive: true });
@@ -129,20 +129,28 @@ function build(out = OUT) {
     throw e;
   }
   // Swap: move the old build aside, put the new one in place, and only then
-  // delete the old one; put it back if the new one can't go in.
+  // delete the old one; put it back if the new one can't go in. The backup's
+  // name is short, so a long output name can't push it past the name limit.
   let old = null;
-  if (fs.existsSync(out)) {
-    old = path.join(path.dirname(out), `.${path.basename(out)}.old-${process.pid}-${Date.now()}`);
-    fs.renameSync(out, old);
-  }
   try {
+    if (fs.existsSync(out)) {
+      old = path.join(path.dirname(out), `.fbv-old-${process.pid}-${Math.random().toString(36).slice(2, 8)}`);
+      fs.renameSync(out, old);
+    }
     fs.renameSync(tmp, out);
   } catch (e) {
-    if (old) fs.renameSync(old, out);
     fs.rmSync(tmp, { recursive: true, force: true });
+    if (old && !fs.existsSync(out)) fs.renameSync(old, out);
     throw e;
   }
-  if (old) fs.rmSync(old, { recursive: true, force: true }); // checked above: empty or only our files
+  if (old) {
+    try {
+      fs.rmSync(old, { recursive: true, force: true }); // checked above: empty or only our files
+    } catch (e) {
+      // The new build is in place; a leftover backup isn't a failed build.
+      console.warn(`built ${out}, but couldn't remove the previous build at ${old}: ${e.message}`);
+    }
+  }
   return out;
 }
 

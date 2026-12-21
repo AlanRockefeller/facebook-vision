@@ -92,6 +92,15 @@ test("Chromium build: replaces an earlier build, but not files added to it", () 
     assert.throws(() => build(out), /didn't write notes\.txt/);
     assert.equal(fs.readFileSync(path.join(out, "notes.txt"), "utf8"), "mine");
     assert.ok(fs.existsSync(path.join(out, "manifest.json")), "refused build leaves the old one");
+    fs.unlinkSync(path.join(out, "notes.txt"));
+    // Building through a symlink updates its target and keeps the link.
+    const link = path.join(parent, "link");
+    fs.symlinkSync(out, link);
+    fs.writeFileSync(path.join(out, "sw.js"), fs.readFileSync(path.join(out, "sw.js"), "utf8") + "// stale\n");
+    assert.equal(build(link), out);
+    assert.ok(fs.lstatSync(link).isSymbolicLink());
+    assert.doesNotMatch(fs.readFileSync(path.join(out, "sw.js"), "utf8"), /stale/);
+    assert.deepEqual(fs.readdirSync(parent).sort(), ["chromium", "link"], "no temporary or backup folders left");
   } finally {
     fs.rmSync(parent, { recursive: true, force: true });
   }
