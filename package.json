@@ -2,13 +2,14 @@
   "name": "facebook-vision",
   "version": "0.2.0",
   "private": true,
-  "description": "Firefox extension: identify the mushroom photos in a Facebook post or iNaturalist observation with MycoMap Vision or the local Codex CLI",
+  "description": "Firefox and Chromium extension: identify the mushroom photos in a Facebook post or iNaturalist observation with MycoMap Vision or the local Codex CLI",
   "scripts": {
     "test": "node --test 'tests/*.test.js' && python3 -W ignore -m unittest host/test_host.py",
     "lint": "web-ext lint -s extension",
     "start": "web-ext run -s extension --url https://www.facebook.com/",
     "build": "web-ext build -s extension --overwrite-dest",
-    "sign": "set -a && . ./.amo-credentials && set +a && web-ext sign -s extension --channel unlisted"
+    "sign": "set -a && . ./.amo-credentials && set +a && web-ext sign -s extension --channel unlisted",
+    "build:chromium": "node scripts/build-chromium.js"
   },
   "devDependencies": {
     "jsdom": "^31.1.0",

@@ -1,6 +1,6 @@
 # Facebook Vision
 
-A Firefox extension that puts a **[🍄 Vision | Codex]** button on every Facebook post with photos.
+A Firefox and Chromium extension that puts a **[🍄 Vision | Codex]** button on every Facebook post with photos.
 
 - **Vision** sends the post's photos to [MycoMap Vision](https://vision.mycomap.org) and shows its answer in a few seconds.
 - **Codex** runs the local `codex` CLI on your ChatGPT login. It reads the photos, the post text, the group name and the visible comments, and takes about 20–60 s.
@@ -11,9 +11,9 @@ It also works in **iNaturalist's Identify** (`inaturalist.org/observations/ident
 
 ## Requirements
 
-- Firefox 142 or newer.
+- Firefox 142 or newer, or Chromium 120 or newer (also Chrome, Brave, Edge, Vivaldi).
 - For **Vision**: a MycoMap Vision API key (mycomap.org/vision-keys).
-- For **Codex** (optional): the [Codex CLI](https://github.com/openai/codex), signed in, and Python 3.11 or newer for the helper. The helper is a Python script registered with Firefox's native messaging; `host/install-host.sh` writes the Linux locations only.
+- For **Codex** (optional): the [Codex CLI](https://github.com/openai/codex), signed in, and Python 3.11 or newer for the helper. The helper is a Python script registered with the browser's native messaging; `host/install-host.sh` writes the Linux locations only.
 
 ## What goes where
 
@@ -88,12 +88,14 @@ The read-only sandbox alone isn't enough: it still lets commands read any file o
 
 1. **Codex helper** (native messaging):
    - Run `host/install-host.sh`.
-   - It writes `fbvision_codex.json` into `~/.mozilla/native-messaging-hosts/` and `~/.config/mozilla/native-messaging-hosts/`.
+   - It writes `fbvision_codex.json` into `~/.mozilla/native-messaging-hosts/` and `~/.config/mozilla/native-messaging-hosts/` for Firefox, and into `~/.config/chromium/NativeMessagingHosts/` (plus Chrome, Brave, Edge and Vivaldi if their profile folders exist) for Chromium.
    - It records where `codex` is.
+   - `host/install-host.sh --firefox-only` registers it for Firefox only and removes the Chromium registrations; `--uninstall` removes them all.
    - Run it again if you move this folder.
 2. **Extension:**
    - **Day to day:** sign it (below) and open the `.xpi` in Firefox.
    - **While developing:** go to `about:debugging` → This Firefox → Load Temporary Add-on → `extension/manifest.json`. It's gone when Firefox restarts.
+   - **Chromium:** run `npm run build:chromium`, then in `chrome://extensions` turn on Developer mode → Load unpacked → `dist/chromium`. It stays installed. After pulling changes, rebuild and press the extension's reload button.
 3. **Settings** (click the toolbar mushroom):
    - Paste your Vision key (mycomap.org/vision-keys).
    - Press **Test**. The helper line should say "Helper ready".
@@ -112,12 +114,19 @@ Bump `version` in `extension/manifest.json` before each signing. Mozilla won't s
 
 **Signing your own copy:** the add-on id `facebook-vision@alanrockefeller` belongs to the maintainer's AMO account, so Mozilla will refuse to sign it for anyone else. Change `browser_specific_settings.gecko.id` in `extension/manifest.json` and `EXT_ID` in `host/install-host.sh` to an id of your own (for example `facebook-vision@yourname`), then rerun `host/install-host.sh`. Once signed, never change that id again.
 
+## Chromium build
+
+`extension/manifest.json` is Firefox's (Manifest V2). `scripts/build-chromium.js` copies `extension/` to `dist/chromium/` and writes a Manifest V3 manifest from it: hosts go to `host_permissions`, `browser_action` becomes `action`, and the background scripts load in a service worker (`sw.js`). `extension/compat.js` makes `browser` an alias of `chrome` there, so the shared code stays the same.
+
+The manifest's `key` fixes the Chromium extension id at `nfnplojbhjkbjbpppacehfoilaofoald`, which `host/install-host.sh` lets start the helper. The private half of that key is only needed to pack a `.crx` and isn't in the repo. Because the key is public, any unpacked extension someone loads into your Chromium profile with that key gets the same id and can use the helper. The same is true in Firefox, where a temporary add-on can claim any id. Either way it needs developer mode and access to your profile. If you don't use Chromium, run `host/install-host.sh --firefox-only`.
+
 ## Develop
 
 ```sh
 npm install
 npm test         # node --test (DOM parsing, Vision view, iNaturalist) + python unittest (helper)
 npm run lint     # web-ext lint
+npm run build:chromium   # dist/chromium, the MV3 copy for Chromium
 python3 host/fbvision_host.py --selftest photo.jpg "found under oaks near Santa Cruz"   # real Codex run
 ```
 

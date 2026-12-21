@@ -1,0 +1,156 @@
+// The Chromium (MV3) build, and the background script under Chromium's rules: no
+// document, and onMessage replies through sendResponse.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const vm = require("node:vm");
+const { build } = require("../scripts/build-chromium.js");
+
+const EXT = path.join(__dirname, "../extension");
+const FF = JSON.parse(fs.readFileSync(path.join(EXT, "manifest.json"), "utf8"));
+
+test("Chromium build: MV3 manifest from Firefox's, every referenced file present", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fbv-chromium-"));
+  const out = build(tmp);
+  try {
+    assert.equal(out, tmp, "builds where it's told, not into dist/chromium");
+    const m = JSON.parse(fs.readFileSync(path.join(out, "manifest.json"), "utf8"));
+    assert.equal(m.manifest_version, 3);
+    assert.equal(m.version, FF.version);
+    assert.deepEqual(m.permissions, ["storage", "nativeMessaging"]);
+    assert.ok(m.host_permissions.includes("https://vision.mycomap.org/*"));
+    assert.equal(m.host_permissions.length + m.permissions.length, FF.permissions.length);
+    assert.equal(m.browser_specific_settings, undefined);
+    assert.deepEqual(m.action, FF.browser_action);
+    assert.equal(m.background.service_worker, "sw.js");
+    m.content_scripts.forEach((cs, i) => {
+      assert.deepEqual(cs.js, ["compat.js", ...FF.content_scripts[i].js]);
+      assert.deepEqual(cs.matches, FF.content_scripts[i].matches);
+    });
+    const sw = fs.readFileSync(path.join(out, "sw.js"), "utf8");
+    const imported = JSON.parse("[" + sw.match(/importScripts\((.*)\)/)[1] + "]");
+    assert.deepEqual(imported, ["compat.js", ...FF.background.scripts]);
+    const files = [...imported, ...m.content_scripts.flatMap((cs) => cs.js), m.options_ui.page, ...Object.values(m.icons)];
+    for (const f of files) assert.ok(fs.existsSync(path.join(out, f)), f);
+    assert.ok(!fs.readdirSync(out).some((f) => f.startsWith(".") && f !== ".build-files.json"), "no dotfiles copied");
+    assert.match(fs.readFileSync(path.join(out, "options.html"), "utf8"), /<script src="compat.js"><\/script>\s*<script src="options.js">/);
+  } finally {
+    fs.rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test("Chromium build: refuses destinations it would wreck (checked without building)", () => {
+  const { checkDestination } = require("../scripts/build-chromium.js");
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), "fbv-other-"));
+  fs.writeFileSync(path.join(other, "keep.txt"), "mine");
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), "fbv-empty-"));
+  try {
+    assert.throws(() => checkDestination(EXT), /contains extension/);
+    assert.throws(() => checkDestination(path.join(__dirname, "..")), /contains extension/);
+    assert.throws(() => checkDestination("/"), /contains extension/);
+    assert.throws(() => checkDestination(path.join(EXT, "dist")), /inside extension/);
+    assert.throws(() => checkDestination(path.join(EXT, "..cache")), /inside extension/);
+    // A symlink to the repo is the repo.
+    fs.symlinkSync(path.join(__dirname, ".."), path.join(empty, "link"));
+    assert.throws(() => checkDestination(path.join(empty, "link")), /contains extension/);
+    assert.throws(() => checkDestination(path.join(empty, "link", "extension", "x")), /inside extension/);
+    fs.unlinkSync(path.join(empty, "link"));
+    assert.throws(() => checkDestination(other), /aren't an earlier Chromium build/);
+    assert.doesNotThrow(() => checkDestination(empty));
+    // Only empty folders inside is still somebody's tree, not an empty folder.
+    const dirsOnly = path.join(empty, "dirs-only");
+    fs.mkdirSync(path.join(dirsOnly, "notes", "drafts"), { recursive: true });
+    assert.throws(() => checkDestination(dirsOnly), /aren't an earlier Chromium build/);
+    // Symlink loops are listed, not followed.
+    const loops = path.join(empty, "loops");
+    fs.mkdirSync(loops);
+    fs.symlinkSync(".", path.join(loops, "a"));
+    fs.symlinkSync(".", path.join(loops, "b"));
+    assert.throws(() => checkDestination(loops), /aren't an earlier Chromium build/);
+    fs.rmSync(dirsOnly, { recursive: true, force: true });
+    fs.rmSync(loops, { recursive: true, force: true });
+    assert.doesNotThrow(() => checkDestination(path.join(empty, "not-yet")));
+  } finally {
+    fs.rmSync(other, { recursive: true, force: true });
+    fs.rmSync(empty, { recursive: true, force: true });
+  }
+});
+
+test("Chromium build: replaces an earlier build, but not files added to it", () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), "fbv-rebuild-"));
+  const out = path.join(parent, "chromium");
+  try {
+    build(out);
+    assert.equal(build(out), out);
+    assert.deepEqual(fs.readdirSync(parent), ["chromium"], "no temporary folders left");
+    fs.mkdirSync(path.join(out, "drafts"));
+    assert.throws(() => build(out), /didn't write drafts\//);
+    fs.rmdirSync(path.join(out, "drafts"));
+    fs.writeFileSync(path.join(out, "notes.txt"), "mine");
+    assert.throws(() => build(out), /didn't write notes\.txt/);
+    assert.equal(fs.readFileSync(path.join(out, "notes.txt"), "utf8"), "mine");
+    assert.ok(fs.existsSync(path.join(out, "manifest.json")), "refused build leaves the old one");
+    fs.unlinkSync(path.join(out, "notes.txt"));
+    // Building through a symlink updates its target and keeps the link.
+    const link = path.join(parent, "link");
+    fs.symlinkSync(out, link);
+    fs.writeFileSync(path.join(out, "sw.js"), fs.readFileSync(path.join(out, "sw.js"), "utf8") + "// stale\n");
+    assert.equal(build(link), out);
+    assert.ok(fs.lstatSync(link).isSymbolicLink());
+    assert.doesNotMatch(fs.readFileSync(path.join(out, "sw.js"), "utf8"), /stale/);
+    assert.deepEqual(fs.readdirSync(parent).sort(), ["chromium", "link"], "no temporary or backup folders left");
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test("Chromium build: the key gives the id that install-host.sh allows", () => {
+  const { KEY } = require("../scripts/build-chromium.js");
+  const der = Buffer.from(KEY, "base64");
+  const hex = require("node:crypto").createHash("sha256").update(der).digest("hex").slice(0, 32);
+  const id = [...hex].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join("");
+  assert.match(fs.readFileSync(path.join(__dirname, "../host/install-host.sh"), "utf8"), new RegExp(`CHROME_ID="${id}"`));
+});
+
+function loadWorker() {
+  // A service-worker-like global: chrome.* but no browser and no document.
+  const listeners = {};
+  const ev = (name) => ({ addListener: (f) => (listeners[name] = f) });
+  const chrome = {
+    storage: { local: { get: async () => ({}) } },
+    runtime: { onConnect: ev("connect"), onMessage: ev("message"), openOptionsPage: async () => {}, getPlatformInfo: async () => ({}) },
+    action: { onClicked: ev("action") },
+  };
+  const fetched = [];
+  const ctx = {
+    chrome,
+    console,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    encodeURIComponent,
+    fetch: async (url) => {
+      fetched.push(url);
+      return { ok: true, json: async () => [{ display_name: "Santa Cruz", lat: "36.97", lon: "-122.03" }] };
+    },
+  };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  for (const f of ["compat.js", ...FF.background.scripts]) vm.runInContext(fs.readFileSync(path.join(EXT, f), "utf8"), ctx, { filename: f });
+  return { listeners, fetched, ctx };
+}
+
+test("background in a Chromium worker: replies through sendResponse and returns true", async () => {
+  const { listeners, fetched } = loadWorker();
+  assert.ok(listeners.action, "action.onClicked used when browserAction is absent");
+  const reply = await new Promise((resolve) => {
+    const kept = listeners.message({ type: "geocode", q: "Santa Cruz" }, {}, resolve);
+    assert.equal(kept, true, "keeps the channel open for an async reply");
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(reply)), { ok: true, results: [{ label: "Santa Cruz", lat: 36.97, lng: -122.03 }] });
+  assert.match(fetched[0], /nominatim/);
+  assert.equal(listeners.message({ type: "nonsense" }, {}, () => assert.fail("no reply expected")), false);
+});

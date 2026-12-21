@@ -44,21 +44,40 @@ function original(url) {
   return p;
 }
 
-// Re-encode through a canvas: scales down and drops EXIF.
+// Re-encode through a canvas: scales down and drops EXIF. OffscreenCanvas, because
+// Chromium runs this file in a service worker, which has no document.
 async function resized(url, maxLong, quality = 0.85) {
   const bmp = await createImageBitmap(await original(url));
   const k = Math.min(1, maxLong / Math.max(bmp.width, bmp.height));
-  const c = document.createElement("canvas");
-  c.width = Math.max(1, Math.round(bmp.width * k));
-  c.height = Math.max(1, Math.round(bmp.height * k));
+  const c = new OffscreenCanvas(Math.max(1, Math.round(bmp.width * k)), Math.max(1, Math.round(bmp.height * k)));
   const g = c.getContext("2d");
   g.imageSmoothingQuality = "high";
   g.fillStyle = "#fff";
   g.fillRect(0, 0, c.width, c.height);
   g.drawImage(bmp, 0, 0, c.width, c.height);
   bmp.close();
-  return new Promise((resolve, reject) =>
-    c.toBlob((b) => (b ? resolve(b) : reject(new Error("Couldn't re-encode a photo."))), "image/jpeg", quality));
+  const b = await c.convertToBlob({ type: "image/jpeg", quality });
+  if (!b) throw new Error("Couldn't re-encode a photo.");
+  return b;
+}
+
+// ------------------------------------------------------------------ Chromium worker lifetime
+
+// Chromium stops an idle service worker after 30 s, even mid-fetch or during the
+// Vision retry wait. Any extension API call resets that timer, so ping one while
+// work is in flight. Firefox's background page has a document and never needs it.
+const IS_WORKER = typeof document === "undefined";
+let inFlight = 0;
+let keepAliveTimer = null;
+
+function keepAlive(promise) {
+  if (!IS_WORKER) return promise;
+  if (inFlight++ === 0) keepAliveTimer = setInterval(() => browser.runtime.getPlatformInfo().catch(() => {}), 20e3);
+  const done = () => {
+    if (--inFlight === 0) clearInterval(keepAliveTimer);
+  };
+  promise.then(done, done);
+  return promise;
 }
 
 async function toBase64(blob) {
@@ -186,7 +205,9 @@ browser.runtime.onConnect.addListener((tab) => {
     }
   };
 
-  tab.onMessage.addListener(async (msg) => {
+  tab.onMessage.addListener((msg) => keepAlive(onTabMessage(msg)));
+
+  async function onTabMessage(msg) {
     if (msg.type === "cancel") {
       finished = true;
       if (native) {
@@ -214,7 +235,8 @@ browser.runtime.onConnect.addListener((tab) => {
       native.onDisconnect.addListener((p) => {
         if (!finished) {
           finished = true;
-          send({ type: "error", message: helperError(p.error) });
+          // Firefox sets port.error; Chromium sets runtime.lastError instead.
+          send({ type: "error", message: helperError(p.error || browser.runtime.lastError) });
         }
       });
       native.postMessage({
@@ -229,7 +251,7 @@ browser.runtime.onConnect.addListener((tab) => {
       finished = true;
       send({ type: "error", message: helperError(e) });
     }
-  });
+  }
 
   tab.onDisconnect.addListener(() => {
     finished = true;
@@ -239,7 +261,7 @@ browser.runtime.onConnect.addListener((tab) => {
 
 // ------------------------------------------------------------------ messages
 
-browser.runtime.onMessage.addListener((msg) => {
+function handleMessage(msg) {
   switch (msg && msg.type) {
     case "vision":
       return identifyVision(msg).catch((e) => ({ ok: false, error: e.message || String(e) }));
@@ -258,6 +280,15 @@ browser.runtime.onMessage.addListener((msg) => {
     default:
       return undefined;
   }
+}
+
+// Reply through sendResponse: Firefox also takes a returned promise, but Chromium
+// doesn't everywhere, and sendResponse plus `return true` works in both.
+browser.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  const p = handleMessage(msg);
+  if (p === undefined) return false;
+  keepAlive(Promise.resolve(p)).then(sendResponse, (e) => sendResponse({ ok: false, error: (e && e.message) || String(e) }));
+  return true;
 });
 
-browser.browserAction.onClicked.addListener(() => browser.runtime.openOptionsPage());
+(browser.action || browser.browserAction).onClicked.addListener(() => browser.runtime.openOptionsPage());
