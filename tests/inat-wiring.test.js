@@ -310,3 +310,34 @@ test("keys: a place highlighted in the modal goes with v and Shift+C, even befor
     w.close();
   }
 });
+
+test("keys before loading: a new highlight retires the press made with another one", async () => {
+  const { w, doc, sent } = setup();
+  w.FBVUi.trusted = () => true;
+  const modal = doc.querySelector(".ObservationModal");
+  const p = doc.createElement("p");
+  p.textContent = "Mendocino or maybe Fort Bragg";
+  modal.append(p);
+  const select = (part) => {
+    const t = p.firstChild, at = t.data.indexOf(part);
+    const r = doc.createRange();
+    r.setStart(t, at);
+    r.setEnd(t, at + part.length);
+    w.getSelection().removeAllRanges();
+    w.getSelection().addRange(r);
+  };
+  const press = (key, opts) => ["keydown", "keypress", "keyup"].forEach((type) =>
+    doc.body.dispatchEvent(new w.KeyboardEvent(type, Object.assign({ key, bubbles: true, cancelable: true, composed: true }, opts))));
+  try {
+    select("Mendocino");
+    press("v");
+    select("Fort Bragg");
+    press("C", { shiftKey: true });
+    await sleep(500);
+    assert.deepEqual(sent.filter((m) => m.type === "geocode").map((m) => m.q), ["Fort Bragg"]);
+    assert.equal(sent.filter((m) => m.type === "vision").length, 0, "the Mendocino press was retired");
+    assert.equal(sent.filter((m) => m.type === "codexConnect").length, 1);
+  } finally {
+    w.close();
+  }
+});

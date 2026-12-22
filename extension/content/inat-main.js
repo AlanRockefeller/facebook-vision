@@ -129,9 +129,9 @@
     // A card closed with × stays closed on that observation until its button is
     // pressed again.
     if (wanted) {
-      const { tools, highlight } = wanted;
+      const { tools } = wanted;
       wanted = null;
-      for (const tool of tools) act.clickTool(st, tool, highlight);
+      for (const [tool, highlight] of tools) act.clickTool(st, tool, highlight);
     }
     const cardSt = core.cardState();
     if (cardSt !== st) {
@@ -174,9 +174,11 @@
       act.clickTool(st, tool, highlight);
     } else {
       // Run it once the observation has loaded; v then Shift+C runs both.
-      if (!wanted || wanted.id !== current.id) wanted = { id: current.id, tools: new Set(), highlight: null };
-      wanted.tools.add(tool);
-      if (highlight) wanted.highlight = highlight;
+      // Each press keeps its own highlight (or none); a new highlight retires the
+      // presses made with a different one, as it does once loaded.
+      if (!wanted || wanted.id !== current.id) wanted = { id: current.id, tools: new Map() };
+      if (highlight) for (const [t, h] of wanted.tools) if (h && h !== highlight) wanted.tools.delete(t);
+      wanted.tools.set(tool, highlight);
       load(current.id);
     }
   }

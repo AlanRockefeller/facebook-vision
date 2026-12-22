@@ -269,3 +269,37 @@ test("picking another match honours the save and group boxes", async () => {
   assert.equal(st.place.label, "Santa Cruz, California");
   assert.ok(saved.some((o) => o.savedPlaces && o.savedPlaces.some((x) => x.label === "Santa Cruz, California")), "added to saved places");
 });
+
+test("the same highlight clicked again after its lookup failed is looked up again", async () => {
+  let answer = { ok: false, error: "offline" };
+  const { core, st, lookups, highlight, card } = setup({ geocode: () => answer });
+  highlight("text", "Santa Cruz");
+  await core.act.clickTool(st, "codex", core.act.highlightedText(st));
+  assert.match(card().textContent, /Couldn't look up your highlight “Santa Cruz” \(offline\)/);
+  answer = { ok: true, results: [{ label: "Santa Cruz, California", lat: 36.97, lng: -122.03 }] };
+  await core.act.clickTool(st, "codex", core.act.highlightedText(st));
+  assert.deepEqual(lookups, ["Santa Cruz", "Santa Cruz"]);
+  assert.equal(st.place.label, "Santa Cruz, California");
+});
+
+test("a highlighted Codex press re-runs a Codex run that started without its place", async () => {
+  let release;
+  const { w, core, st, highlight } = setup({ geocode: () => new Promise((r) => (release = r)) });
+  const starts = [];
+  w.browser.runtime.connect = () => ({
+    onMessage: { addListener() {} }, onDisconnect: { addListener() {} }, disconnect() {},
+    postMessage: (m) => { if (m.type === "start") starts.push(m.context.place); },
+  });
+  highlight("text", "Santa Cruz");
+  const text = core.act.highlightedText(st);
+  core.act.clickTool(st, "codex", text); // looking up...
+  core.act.clickTool(st, "codex", null); // ...while another press starts Codex on no place
+  await settle();
+  assert.deepEqual(starts, [""]);
+  release({ ok: true, results: [{ label: "Santa Cruz, California", lat: 36.97, lng: -122.03 }] });
+  await settle();
+  assert.deepEqual(starts, ["", "Santa Cruz, California"], "run again with the highlighted place");
+  core.act.clickTool(st, "codex", null);
+  await settle();
+  assert.equal(starts.length, 2, "a plain press on a running Codex doesn't restart it");
+});

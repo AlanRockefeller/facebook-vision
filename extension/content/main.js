@@ -30,8 +30,8 @@
   const core = window.FBVCore.makeCore({
     reload,
     // A highlight counts only in the post's element while it still shows this
-    // post (Facebook recycles feed elements).
-    highlightScope: (st) => (st.unit && unitIds.get(st.unit) === st.id ? st.unit : null),
+    // post: read its id now, since Facebook recycles feed elements.
+    highlightScope: (st) => (st.unit && st.unit.isConnected && Dom.postInfo(st.unit).postId === st.id ? st.unit : null),
   });
   const { posts, act } = core;
 

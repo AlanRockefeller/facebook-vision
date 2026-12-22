@@ -167,6 +167,8 @@
       // was opened): a Vision answer for the old ones is asked again.
       if (askedFor(st) !== st.visionAsked) rerunVisionIfShown(st);
       const port = browser.runtime.connect({ name: "codex" });
+      const askedPlace = placeKey(st.place);
+      run.askedPlace = askedPlace; // the place this run sends, see clickTool
       const started = Date.now();
       const timer = setInterval(() => {
         if (st.codex.port !== port) return clearInterval(timer);
@@ -189,7 +191,7 @@
         if (st.codex.port !== port) return;
         if (m.type === "status") {
           if (m.phase) st.codex.phase = m.phase;
-        } else if (m.type === "result") finish({ status: "done", data: m.data });
+        } else if (m.type === "result") finish({ status: "done", data: m.data, askedPlace });
         else if (m.type === "error") finish({ status: "error", error: m.message });
       });
       port.onDisconnect.addListener(() => {
@@ -221,6 +223,8 @@
       }
       refresh(st, "codex");
     }
+
+    const placeKey = (p) => (p ? `${p.lat},${p.lng}` : "");
 
     // The place and date a Vision request carries.
     function askedFor(st) {
@@ -373,7 +377,11 @@
       dropLookup(st);
       const token = st.lookupToken;
       const promise = lookUpHighlight(st, text, token);
-      st.highlightLookup = { text, token, promise };
+      const entry = { text, token, promise };
+      st.highlightLookup = entry;
+      // Shared only while pending: a later click with the same text looks it up again.
+      const release = () => { if (st.highlightLookup === entry) st.highlightLookup = null; };
+      promise.then(release, release);
       return promise;
     }
 
@@ -398,7 +406,7 @@
       if (!place) {
         st.placeLookup = Object.assign({ query: text }, failure);
         refresh(st, "meta");
-        return true;
+        return "same";
       }
       st.placeLookup = null;
       st.placeAlternatives = others.length ? others.map((x) => ({ label: x.label, lat: x.lat, lng: x.lng, source: "highlight", query: text })) : null;
@@ -407,8 +415,9 @@
       st.placeCleared = false;
       refresh(st, "meta");
       refresh(st, "codex");
-      if (askedFor(st) !== before) rerunVisionIfShown(st);
-      return true;
+      if (askedFor(st) === before) return "same";
+      rerunVisionIfShown(st);
+      return "changed";
     }
 
     // highlight: text you highlighted in the post (see highlightedText), or null.
@@ -416,8 +425,16 @@
       st.dismissed = false; // see act.closed
       syncGroupPlace(st); // the group's place may have changed since this post was decorated
       showCard(st);
-      if (highlight && !(await placeFromHighlight(st, highlight))) return;
+      const looked = highlight ? await placeFromHighlight(st, highlight) : null;
+      if (looked === false) return; // a newer highlight or a place set by hand took over
       const t = st[tool];
+      // Codex is running or done with another place (another press got there
+      // during the lookup): this press asked for the highlighted one, so run again.
+      if (tool === "codex" && looked === "changed" && t.askedPlace !== undefined && t.askedPlace !== placeKey(st.place)) {
+        cancelCodex(st);
+        runCodex(st);
+        return;
+      }
       if (t.status === "idle" || t.status === "error") (tool === "vision" ? runVision : runCodex)(st);
     }
 
