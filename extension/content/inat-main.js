@@ -163,7 +163,7 @@
     if (!current) return;
     const st = posts.get(`inat:${current.id}`);
     if (st) {
-      act.clickTool(st, tool);
+      act.clickTool(st, tool, act.highlightedText(st));
     } else {
       // Run it once the observation has loaded; v then Shift+C runs both.
       if (!wanted || wanted.id !== current.id) wanted = { id: current.id, tools: new Set() };

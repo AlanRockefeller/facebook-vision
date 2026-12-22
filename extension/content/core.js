@@ -232,7 +232,15 @@
       else if (st.vision.status === "done" || st.vision.status === "error") runVision(st);
     }
 
+    // A place set or cleared by hand wins over a highlight still being looked up.
+    function dropLookup(st) {
+      st.lookupToken = (st.lookupToken || 0) + 1;
+      st.placeLookup = null;
+      st.placeAlternatives = null;
+    }
+
     async function setPlace(st, place, opts) {
+      dropLookup(st);
       st.place = place;
       st.placeCleared = false;
       if (opts && opts.group && st.info.groupId) {
@@ -255,6 +263,7 @@
     }
 
     function clearPlace(st) {
+      dropLookup(st);
       st.place = null;
       st.placeCleared = true;
       refresh(st, "meta");
@@ -325,17 +334,78 @@
       }
     }
 
-    function clickTool(st, tool) {
+    // ------------------------------------------------------------ highlighted place
+
+    // Text you highlighted in this post before pressing its button: on one line,
+    // 2 to 100 characters, and inside the post (on iNaturalist, the observation).
+    // Anything else is a stray selection and is ignored.
+    function highlightedText(st) {
+      const sel = document.getSelection && document.getSelection();
+      if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+      const raw = sel.toString().trim();
+      if (!raw || /[\r\n]/.test(raw)) return null;
+      const text = raw.replace(/\s+/g, " ");
+      if (text.length < 2 || text.length > 100) return null;
+      const scope = st.unit || (st.info.site === "inat" ? document.body : null);
+      if (!scope || !scope.isConnected) return null;
+      for (let i = 0; i < sel.rangeCount; i++) {
+        if (!scope.contains(sel.getRangeAt(i).commonAncestorContainer)) return null;
+      }
+      return text;
+    }
+
+    // Look the highlight up and make it this post's place, before the run that
+    // follows, so its first request carries it. Resolves false when a newer
+    // highlight or a place set by hand has taken over.
+    async function placeFromHighlight(st, text) {
+      dropLookup(st);
+      const token = st.lookupToken;
+      st.placeLookup = { query: text, status: "looking" };
+      refresh(st, "meta");
+      let place = null;
+      let failure = null;
+      let others = [];
+      const coords = root.FBVUi.parseCoords(text);
+      if (coords) {
+        place = { label: `${coords.lat}, ${coords.lng}`, lat: coords.lat, lng: coords.lng };
+      } else {
+        const r = await geocode(text);
+        if (r && r.ok && r.results.length) {
+          place = { label: r.results[0].label, lat: r.results[0].lat, lng: r.results[0].lng };
+          others = r.results.slice(1); // "Santa Cruz" has many: offer the rest as one-click fixes
+        }
+        else failure = r && r.ok ? { status: "notfound" } : { status: "failed", error: (r && r.error) || "lookup failed" };
+      }
+      if (st.lookupToken !== token) return false;
+      if (!place) {
+        st.placeLookup = Object.assign({ query: text }, failure);
+        refresh(st, "meta");
+        return true;
+      }
+      st.placeLookup = null;
+      st.placeAlternatives = others.length ? others.map((x) => ({ label: x.label, lat: x.lat, lng: x.lng, source: "highlight", query: text })) : null;
+      const before = askedFor(st);
+      st.place = Object.assign(place, { source: "highlight", query: text });
+      st.placeCleared = false;
+      refresh(st, "meta");
+      refresh(st, "codex");
+      if (askedFor(st) !== before) rerunVisionIfShown(st);
+      return true;
+    }
+
+    // highlight: text you highlighted in the post (see highlightedText), or null.
+    async function clickTool(st, tool, highlight) {
       st.dismissed = false; // see act.closed
       syncGroupPlace(st); // the group's place may have changed since this post was decorated
       showCard(st);
+      if (highlight && !(await placeFromHighlight(st, highlight))) return;
       const t = st[tool];
       if (t.status === "idle" || t.status === "error") (tool === "vision" ? runVision : runCodex)(st);
     }
 
     const act = {
       clickTool, runVision, runCodex, cancelCodex, setPlace, clearPlace, forgetGroupPlace,
-      editPhotos, setDate, useCodexPlace, geocode, copy,
+      editPhotos, setDate, useCodexPlace, geocode, copy, highlightedText,
       savedPlaces: () => prefs.savedPlaces,
       openOptions: () => browser.runtime.sendMessage({ type: "openOptions" }),
       // The card's × was pressed on this post: on iNaturalist it then stays closed

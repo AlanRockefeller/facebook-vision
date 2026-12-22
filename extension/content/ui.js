@@ -116,8 +116,26 @@
   function createBar(st, act) {
     const { host, shadow } = shadowHost("fbv-bar");
     host.style.display = "block";
-    const v = h("button", { title: "Identify with MycoMap Vision", onclick: (e) => { stop(e); act.clickTool(st, "vision"); } });
-    const c = h("button", { title: "Identify with Codex (reads the post text too)", onclick: (e) => { stop(e); act.clickTool(st, "codex"); } });
+    // A place highlighted in the post goes with the click. Read it on mouse-down
+    // and keep the page's selection from collapsing (some browsers clear it on
+    // the press); a keyboard press reads it at the click.
+    let picked = null;
+    const press = (tool) => ({
+      onmousedown: (e) => {
+        if (e.button !== 0) return;
+        picked = { text: act.highlightedText(st), at: Date.now() };
+        e.preventDefault();
+      },
+      onclick: (e) => {
+        stop(e);
+        const text = picked && Date.now() - picked.at < 3000 ? picked.text : act.highlightedText(st);
+        picked = null;
+        act.clickTool(st, tool, text);
+      },
+    });
+    const hint = " · highlight a place in the post first to send it as the place";
+    const v = h("button", Object.assign({ title: "Identify with MycoMap Vision" + hint }, press("vision")));
+    const c = h("button", Object.assign({ title: "Identify with Codex (reads the post text too)" + hint }, press("codex")));
     shadow.append(h("div", { class: "bar" }, h("div", { class: "split" }, v, c)));
     const bar = {
       host,
@@ -224,7 +242,7 @@
       // place
       const p = st.place;
       // Leave an in-progress lookup and its focus intact during photo/date refreshes.
-      const placeKey = JSON.stringify(p);
+      const placeKey = JSON.stringify([p, st.placeLookup || null, st.placeAlternatives || null]);
       if (this.placePost !== st || this.displayedPlace !== placeKey) {
         this.placePost = st;
         this.displayedPlace = placeKey;
@@ -247,14 +265,32 @@
       const options = h("div", { hidden: true });
       const row = h("div", { class: "row" }, h("span", { class: "lbl" }, "Place"), input);
       if (p) {
-        const sources = { group: "group default", typed: "you", saved: "saved", codex: "from Codex", coords: "coordinates", inat: "observation" };
+        const sources = { group: "group default", typed: "you", saved: "saved", codex: "from Codex", coords: "coordinates", inat: "observation", highlight: "from your highlight" };
         row.append(h("span", { class: "muted" }, `(${sources[p.source] || p.source})`),
           h("button", { class: "b", onclick: () => act.clearPlace(st) }, "Clear"));
         if (p.source === "group" && st.info.groupId) {
           row.append(h("button", { class: "b", onclick: () => act.forgetGroupPlace(st) }, "Stop using for this group"));
         }
       }
-      wrap.append(row, options);
+      wrap.append(row);
+      const look = st.placeLookup;
+      if (look) {
+        const q = `“${look.query}”`;
+        wrap.append(h("div", { class: look.status === "looking" ? "muted" : "err" },
+          look.status === "looking" ? [h("span", { class: "spin" }), ` Looking up your highlight ${q}…`]
+            : look.status === "notfound" ? `Couldn't find your highlight ${q} on the map, so the place was left as it was.`
+              : `Couldn't look up your highlight ${q} (${look.error}), so the place was left as it was.`));
+      } else if (p && p.source === "highlight" && p.query && p.query !== p.label) {
+        const alts = st.placeAlternatives || [];
+        wrap.append(h("div", { class: "muted" }, alts.length
+          ? `You highlighted “${p.query}”. Not this one? Pick another match, or type a better one above:`
+          : `You highlighted “${p.query}”. Wrong match? Type a better one above.`));
+        if (alts.length) {
+          wrap.append(h("div", { class: "picks alts" }, alts.map((x) =>
+            h("button", { class: "b", onclick: () => { this.placePost = null; act.setPlace(st, x); } }, x.label))));
+        }
+      }
+      wrap.append(options);
       input.addEventListener("focus", () => {
         if (options.hidden) input.select();
         options.hidden = false;
