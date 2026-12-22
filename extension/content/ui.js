@@ -113,7 +113,8 @@
     return `${name} ⚠`;
   }
 
-  function createBar(st, act) {
+  // unit: the post element this button sits in, where a highlight for it may be.
+  function createBar(st, act, unit) {
     const { host, shadow } = shadowHost("fbv-bar");
     host.style.display = "block";
     // A place highlighted in the post goes with a real click (never one a page
@@ -124,13 +125,13 @@
     const press = (tool) => ({
       onmousedown: (e) => {
         if (e.button !== 0) return;
-        picked = { tool, text: api.trusted(e) ? act.highlightedText(st) : null };
+        picked = { tool, text: api.trusted(e) ? act.highlightedText(st, unit) : null };
         e.preventDefault();
       },
       onclick: (e) => {
         stop(e);
         let text = null;
-        if (api.trusted(e)) text = e.detail > 0 ? (picked && picked.tool === tool ? picked.text : null) : act.highlightedText(st);
+        if (api.trusted(e)) text = e.detail > 0 ? (picked && picked.tool === tool ? picked.text : null) : act.highlightedText(st, unit);
         picked = null;
         act.clickTool(st, tool, text);
       },

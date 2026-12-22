@@ -31,7 +31,10 @@
     reload,
     // A highlight counts only in the post's element while it still shows this
     // post: read its id now, since Facebook recycles feed elements.
-    highlightScope: (st) => (st.unit && st.unit.isConnected && Dom.postInfo(st.unit).postId === st.id ? st.unit : null),
+    highlightScope: (st, el) => {
+      const unit = el || st.unit; // the pressed button's own post element (the post can also be open in a popup)
+      return unit && unit.isConnected && Dom.postInfo(unit).postId === st.id ? unit : null;
+    },
   });
   const { posts, act } = core;
 
@@ -57,7 +60,7 @@
       if (!st) continue;
       unitIds.set(unit, st.id);
       const anchor = Dom.barAnchor(unit, Dom.postPhotos(unit));
-      const bar = window.FBVUi.createBar(st, act);
+      const bar = window.FBVUi.createBar(st, act, unit);
       try {
         if (anchor && anchor.parentElement) anchor.parentElement.insertBefore(bar.host, anchor);
         else unit.prepend(bar.host);

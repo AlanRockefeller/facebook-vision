@@ -178,7 +178,8 @@
       // presses made with a different one, as it does once loaded.
       if (!wanted || wanted.id !== current.id) wanted = { id: current.id, tools: new Map() };
       if (highlight) for (const [t, h] of wanted.tools) if (h && h !== highlight) wanted.tools.delete(t);
-      wanted.tools.set(tool, highlight);
+      // A plain press doesn't drop a queued highlighted press for the same tool.
+      if (highlight || !wanted.tools.get(tool)) wanted.tools.set(tool, highlight);
       load(current.id);
     }
   }

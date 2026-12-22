@@ -211,6 +211,7 @@
     }
 
     function cancelCodex(st) {
+      st.codexCancels = (st.codexCancels || 0) + 1; // also retires a press waiting on its highlight's lookup
       const port = st.codex.port;
       st.codex = idle();
       if (port) {
@@ -224,6 +225,7 @@
       refresh(st, "codex");
     }
 
+    const LOOKUP_MS = 8000;
     const placeKey = (p) => (p ? `${p.lat},${p.lng}` : "");
 
     // The place and date a Vision request carries.
@@ -245,6 +247,7 @@
 
     async function setPlace(st, place, opts) {
       dropLookup(st);
+      const token = st.lookupToken;
       st.place = place;
       st.placeCleared = false;
       if (opts && opts.group && st.info.groupId) {
@@ -253,7 +256,8 @@
         });
         prefs.groupPlaces = groupPlaces;
         await browser.storage.local.set({ groupPlaces });
-        st.place = Object.assign({}, place, { source: "group" });
+        // A highlight or another place set while saving owns the card now.
+        if (st.lookupToken === token) st.place = Object.assign({}, place, { source: "group" });
         followGroup(st.info.groupId, st);
       }
       if (opts && opts.save && !prefs.savedPlaces.some((p) => p.label === place.label)) {
@@ -342,8 +346,9 @@
 
     // Where a highlight for this post may be: what the site says (its element,
     // checked to still show this post), else the post's element.
-    function highlightScope(st) {
-      const scope = site.highlightScope ? site.highlightScope(st) : st.unit;
+    // el: the element of the button pressed, when it has one (a post can show twice).
+    function highlightScope(st, el) {
+      const scope = site.highlightScope ? site.highlightScope(st, el) : el || st.unit;
       return scope && scope.isConnected ? scope : null;
     }
 
@@ -364,7 +369,7 @@
     }
 
     // Text you highlighted in this post before pressing its button.
-    const highlightedText = (st) => selectionIn(highlightScope(st));
+    const highlightedText = (st, el) => selectionIn(highlightScope(st, el));
 
     // Look the highlight up and make it this post's place, before the run that
     // follows, so its first request carries it. Resolves false when a newer
@@ -395,7 +400,12 @@
       if (coords) {
         place = { label: `${coords.lat}, ${coords.lng}`, lat: coords.lat, lng: coords.lng };
       } else {
-        const r = await geocode(text);
+        // A stalled lookup mustn't hold the run back: give up after a while.
+        let timer;
+        const r = await Promise.race([geocode(text), new Promise((res) => {
+          timer = setTimeout(() => res({ ok: false, error: "no answer in time" }), site.lookupMs || LOOKUP_MS);
+        })]);
+        clearTimeout(timer);
         if (r && r.ok && r.results.length) {
           place = { label: r.results[0].label, lat: r.results[0].lat, lng: r.results[0].lng };
           others = r.results.slice(1); // "Santa Cruz" has many: offer the rest as one-click fixes
@@ -406,7 +416,7 @@
       if (!place) {
         st.placeLookup = Object.assign({ query: text }, failure);
         refresh(st, "meta");
-        return "same";
+        return "failed";
       }
       st.placeLookup = null;
       st.placeAlternatives = others.length ? others.map((x) => ({ label: x.label, lat: x.lat, lng: x.lng, source: "highlight", query: text })) : null;
@@ -425,12 +435,14 @@
       st.dismissed = false; // see act.closed
       syncGroupPlace(st); // the group's place may have changed since this post was decorated
       showCard(st);
+      const cancels = st.codexCancels || 0;
       const looked = highlight ? await placeFromHighlight(st, highlight) : null;
       if (looked === false) return; // a newer highlight or a place set by hand took over
+      if (tool === "codex" && (st.codexCancels || 0) !== cancels) return; // Codex was cancelled during the lookup
       const t = st[tool];
       // Codex is running or done with another place (another press got there
       // during the lookup): this press asked for the highlighted one, so run again.
-      if (tool === "codex" && looked === "changed" && t.askedPlace !== undefined && t.askedPlace !== placeKey(st.place)) {
+      if (tool === "codex" && (looked === "changed" || looked === "same") && t.askedPlace !== undefined && t.askedPlace !== placeKey(st.place)) {
         cancelCodex(st);
         runCodex(st);
         return;

@@ -331,12 +331,38 @@ test("keys before loading: a new highlight retires the press made with another o
   try {
     select("Mendocino");
     press("v");
+    w.getSelection().removeAllRanges();
+    press("v"); // a plain press doesn't drop the highlighted one
     select("Fort Bragg");
     press("C", { shiftKey: true });
     await sleep(500);
     assert.deepEqual(sent.filter((m) => m.type === "geocode").map((m) => m.q), ["Fort Bragg"]);
     assert.equal(sent.filter((m) => m.type === "vision").length, 0, "the Mendocino press was retired");
     assert.equal(sent.filter((m) => m.type === "codexConnect").length, 1);
+  } finally {
+    w.close();
+  }
+});
+
+test("keys before loading: a plain press keeps the queued highlighted press for that tool", async () => {
+  const { w, doc, sent } = setup();
+  w.FBVUi.trusted = () => true;
+  const p = doc.createElement("p");
+  p.textContent = "Seen near Mendocino";
+  doc.querySelector(".ObservationModal").append(p);
+  const r = doc.createRange();
+  r.setStart(p.firstChild, 10);
+  r.setEnd(p.firstChild, 19);
+  w.getSelection().addRange(r);
+  const press = (key) => ["keydown", "keypress", "keyup"].forEach((type) =>
+    doc.body.dispatchEvent(new w.KeyboardEvent(type, { key, bubbles: true, cancelable: true, composed: true })));
+  try {
+    press("v");
+    w.getSelection().removeAllRanges();
+    press("v");
+    await sleep(500);
+    assert.deepEqual(sent.filter((m) => m.type === "geocode").map((m) => m.q), ["Mendocino"]);
+    assert.equal(sent.filter((m) => m.type === "vision").pop().place.label, "Mendocino, California");
   } finally {
     w.close();
   }

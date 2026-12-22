@@ -22,7 +22,7 @@ Line two</pre><p id="coords">36.97, -122.03</p><p id="nowhere">Atlantis Deep</p>
 const windows = [];
 test.after(() => windows.forEach((w) => w.close())); // stops the Codex runs' timers
 
-function setup({ geocode, stored } = {}) {
+function setup({ geocode, stored, site } = {}) {
   const w = new JSDOM(HTML, { url: "https://www.facebook.com/", runScripts: "outside-only" }).window;
   windows.push(w);
   const vision = [];
@@ -44,7 +44,7 @@ function setup({ geocode, stored } = {}) {
   };
   captureCards(w);
   for (const src of SCRIPTS) w.eval(src);
-  const core = w.FBVCore.makeCore({});
+  const core = w.FBVCore.makeCore(site || {});
   const unit = w.document.getElementById("post");
   const st = core.newState({ postId: "fb:1", photos: ["https://scontent.fbcdn.net/a.jpg"], date: "2026-12-01", text: "", comments: [], groupId: "g1" }, unit);
   // Highlight part of an element's text, as dragging the mouse over it would.
@@ -302,4 +302,78 @@ test("a highlighted Codex press re-runs a Codex run that started without its pla
   core.act.clickTool(st, "codex", null);
   await settle();
   assert.equal(starts.length, 2, "a plain press on a running Codex doesn't restart it");
+});
+
+test("a lookup that never answers gives up, and the run goes ahead", async () => {
+  const { core, st, vision, highlight, card } = setup({ geocode: () => new Promise(() => {}), site: { lookupMs: 30 } });
+  highlight("text", "Santa Cruz");
+  core.act.clickTool(st, "vision", core.act.highlightedText(st));
+  await new Promise((r) => setTimeout(r, 60));
+  await settle();
+  assert.equal(vision.length, 1);
+  assert.equal(vision[0].msg.place, null);
+  assert.match(card().textContent, /no answer in time/);
+});
+
+test("Codex re-runs for a highlighted press even when an earlier lookup already set that place", async () => {
+  const { w, core, st, vision, highlight } = setup();
+  const starts = [];
+  w.browser.runtime.connect = () => ({
+    onMessage: { addListener() {} }, onDisconnect: { addListener() {} }, disconnect() {},
+    postMessage: (m) => { if (m.type === "start") starts.push(m.context.place); },
+  });
+  core.act.clickTool(st, "codex", null);
+  await settle();
+  highlight("text", "Santa Cruz");
+  await core.act.clickTool(st, "vision", core.act.highlightedText(st));
+  assert.equal(vision[0].msg.place.source, "highlight");
+  await core.act.clickTool(st, "codex", core.act.highlightedText(st));
+  await settle();
+  assert.deepEqual(starts, ["", "Santa Cruz, California, United States"]);
+});
+
+test("cancelling Codex also retires a highlighted Codex press still being looked up", async () => {
+  let release;
+  const { w, core, st, highlight } = setup({ geocode: () => new Promise((r) => (release = r)) });
+  let connects = 0;
+  w.browser.runtime.connect = () => {
+    connects++;
+    return { onMessage: { addListener() {} }, onDisconnect: { addListener() {} }, postMessage() {}, disconnect() {} };
+  };
+  highlight("text", "Santa Cruz");
+  core.act.clickTool(st, "codex", core.act.highlightedText(st));
+  core.act.clickTool(st, "codex", null);
+  await settle();
+  assert.equal(connects, 1);
+  core.act.cancelCodex(st);
+  release({ ok: true, results: [{ label: "Santa Cruz, California", lat: 36.97, lng: -122.03 }] });
+  await settle();
+  assert.equal(connects, 1, "no hidden start after Cancel");
+  assert.equal(st.codex.status, "idle");
+});
+
+test("a slow group-place save doesn't take the card back from a newer highlight", async () => {
+  const { w, core, st, highlight } = setup();
+  let saved;
+  w.browser.storage.local.set = () => new Promise((r) => (saved = r));
+  const saving = core.act.setPlace(st, { label: "Marin", lat: 38, lng: -122.6, source: "typed" }, { group: true });
+  highlight("text", "Santa Cruz");
+  await core.act.clickTool(st, "codex", core.act.highlightedText(st));
+  saved();
+  await saving;
+  assert.equal(st.place.source, "highlight");
+});
+
+test("the button uses its own post element, even when the post's state points at another", async () => {
+  const { w, core, st, lookups, highlight } = setup();
+  w.FBVUi.trusted = () => true;
+  st.unit = w.document.createElement("div"); // e.g. the same post in a popup that has closed
+  const bar = w.FBVUi.createBar(st, core.act, w.document.getElementById("post"));
+  w.document.body.append(bar.host);
+  const [v] = bar.host.shadowRoot.querySelectorAll(".split button");
+  highlight("text", "Santa Cruz");
+  v.dispatchEvent(new w.MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+  click(w, v, 1);
+  await settle();
+  assert.deepEqual(lookups, ["Santa Cruz"]);
 });
