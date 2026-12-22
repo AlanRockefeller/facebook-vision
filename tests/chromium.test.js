@@ -132,6 +132,7 @@ function loadWorker() {
     setInterval,
     clearInterval,
     encodeURIComponent,
+    AbortSignal,
     fetch: async (url) => {
       fetched.push(url);
       return { ok: true, json: async () => [{ display_name: "Santa Cruz", lat: "36.97", lon: "-122.03" }] };

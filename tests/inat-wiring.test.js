@@ -27,6 +27,7 @@ function setup(obs) {
         if (m.type === "inatObservation" && m.id === "999") return { ok: false, error: "fake load failure" };
         if (m.type === "inatObservation") return { ok: true, info: Inat.observationInfo(Object.assign({}, obs.current, { id: Number(m.id) })) };
         if (m.type === "vision") return { ok: false, error: "fake vision" };
+        if (m.type === "geocode") return { ok: true, results: [{ label: m.q + ", California", lat: 39.3, lng: -123.8 }] };
         return undefined;
       },
       connect: () => {
@@ -262,6 +263,108 @@ test("keys: v then Shift+C before the observation has loaded runs both", async (
     await sleep(500);
     assert.equal(sent.filter((m) => m.type === "vision").length, 1, "Vision ran");
     assert.equal(sent.filter((m) => m.type === "codexConnect").length, 1, "Codex ran");
+  } finally {
+    w.close();
+  }
+});
+
+test("keys: a place highlighted in the modal goes with v and Shift+C, even before the observation loads", async () => {
+  const { w, doc, sent } = setup();
+  w.FBVUi.trusted = () => true; // jsdom's events are never trusted; a real key press is
+  const modal = doc.querySelector(".ObservationModal");
+  const p = doc.createElement("p");
+  p.textContent = "Seen near Mendocino today";
+  modal.append(p);
+  const outside = doc.createElement("p");
+  outside.textContent = "Marin County";
+  doc.body.append(outside);
+  const select = (el, part) => {
+    const t = el.firstChild, at = t.data.indexOf(part);
+    const r = doc.createRange();
+    r.setStart(t, at);
+    r.setEnd(t, at + part.length);
+    w.getSelection().removeAllRanges();
+    w.getSelection().addRange(r);
+  };
+  const press = (key, opts) => ["keydown", "keypress", "keyup"].forEach((type) =>
+    doc.body.dispatchEvent(new w.KeyboardEvent(type, Object.assign({ key, bubbles: true, cancelable: true, composed: true }, opts))));
+  try {
+    select(outside, "Marin County");
+    press("v");
+    await sleep(500);
+    assert.equal(sent.filter((m) => m.type === "geocode").length, 0, "a highlight outside the modal is ignored");
+
+    w.getSelection().removeAllRanges();
+    goTo(doc, 777); // another observation, not loaded yet
+    await sleep(300);
+    select(p, "Mendocino");
+    press("v");
+    press("C", { shiftKey: true });
+    await sleep(500);
+    const geocodes = sent.filter((m) => m.type === "geocode");
+    assert.deepEqual(geocodes.map((m) => m.q), ["Mendocino"], "looked up once for both keys");
+    const vision = sent.filter((m) => m.type === "vision").pop();
+    assert.equal(vision.place.label, "Mendocino, California");
+    assert.equal(sent.filter((m) => m.type === "codexConnect").length, 1, "Codex ran too");
+  } finally {
+    w.close();
+  }
+});
+
+test("keys before loading: a new highlight retires the press made with another one", async () => {
+  const { w, doc, sent } = setup();
+  w.FBVUi.trusted = () => true;
+  const modal = doc.querySelector(".ObservationModal");
+  const p = doc.createElement("p");
+  p.textContent = "Mendocino or maybe Fort Bragg";
+  modal.append(p);
+  const select = (part) => {
+    const t = p.firstChild, at = t.data.indexOf(part);
+    const r = doc.createRange();
+    r.setStart(t, at);
+    r.setEnd(t, at + part.length);
+    w.getSelection().removeAllRanges();
+    w.getSelection().addRange(r);
+  };
+  const press = (key, opts) => ["keydown", "keypress", "keyup"].forEach((type) =>
+    doc.body.dispatchEvent(new w.KeyboardEvent(type, Object.assign({ key, bubbles: true, cancelable: true, composed: true }, opts))));
+  try {
+    select("Mendocino");
+    press("v");
+    w.getSelection().removeAllRanges();
+    press("v"); // a plain press doesn't drop the highlighted one
+    select("Fort Bragg");
+    press("C", { shiftKey: true });
+    await sleep(500);
+    assert.deepEqual(sent.filter((m) => m.type === "geocode").map((m) => m.q), ["Fort Bragg"]);
+    const visions = sent.filter((m) => m.type === "vision");
+    assert.ok(visions.length >= 1, "the plain v press still runs Vision");
+    assert.ok(visions.every((m) => !m.place || !/Mendocino/.test(m.place.label)), "the Mendocino press was retired");
+    assert.equal(sent.filter((m) => m.type === "codexConnect").length, 1);
+  } finally {
+    w.close();
+  }
+});
+
+test("keys before loading: a plain press keeps the queued highlighted press for that tool", async () => {
+  const { w, doc, sent } = setup();
+  w.FBVUi.trusted = () => true;
+  const p = doc.createElement("p");
+  p.textContent = "Seen near Mendocino";
+  doc.querySelector(".ObservationModal").append(p);
+  const r = doc.createRange();
+  r.setStart(p.firstChild, 10);
+  r.setEnd(p.firstChild, 19);
+  w.getSelection().addRange(r);
+  const press = (key) => ["keydown", "keypress", "keyup"].forEach((type) =>
+    doc.body.dispatchEvent(new w.KeyboardEvent(type, { key, bubbles: true, cancelable: true, composed: true })));
+  try {
+    press("v");
+    w.getSelection().removeAllRanges();
+    press("v");
+    await sleep(500);
+    assert.deepEqual(sent.filter((m) => m.type === "geocode").map((m) => m.q), ["Mendocino"]);
+    assert.equal(sent.filter((m) => m.type === "vision").pop().place.label, "Mendocino, California");
   } finally {
     w.close();
   }

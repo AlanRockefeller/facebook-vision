@@ -38,6 +38,12 @@
   }
 
   const core = window.FBVCore.makeCore({
+    // A highlight counts only inside Identify's modal while it shows this
+    // observation (React reuses the modal). On an observation's own page it's off.
+    highlightScope: (st) => {
+      const cur = Inat.currentObservation(document, location);
+      return cur && cur.modal && `inat:${cur.id}` === st.id ? cur.modal : null;
+    },
     // Identify's modal takes focus back from anything outside it, so the card's
     // inputs only work when the card lives inside the modal.
     cardParent: () => (current && current.modal) || document.body,
@@ -123,9 +129,9 @@
     // A card closed with × stays closed on that observation until its button is
     // pressed again.
     if (wanted) {
-      const tools = wanted.tools;
+      const { tools } = wanted;
       wanted = null;
-      for (const tool of tools) act.clickTool(st, tool);
+      for (const { tool, highlight } of tools.values()) act.clickTool(st, tool, highlight);
     }
     const cardSt = core.cardState();
     if (cardSt !== st) {
@@ -144,7 +150,7 @@
   // still comments, but its "Leaves" annotation keys (v n, v b, v g, v c) no
   // longer work: otherwise v then c, pressed quickly, would add "Colored Leaves"
   // instead of opening the comment box.
-  let wanted = null; // { id, tools: Set } asked for before the observation had loaded
+  let wanted = null; // { id, tools: Map "tool|highlight" -> { tool, highlight } } pressed before the observation had loaded
 
   function typing(e) {
     const t = (e.composedPath && e.composedPath()[0]) || e.target;
@@ -158,16 +164,22 @@
     return false;
   }
 
-  function openTool(tool) {
+  // trusted: a real key press, which may send what you highlighted.
+  function openTool(tool, trusted) {
     current = Inat.currentObservation(document, location);
     if (!current) return;
+    const highlight = trusted && current.modal ? act.selectionIn(current.modal) : null;
     const st = posts.get(`inat:${current.id}`);
     if (st) {
-      act.clickTool(st, tool);
+      act.clickTool(st, tool, highlight);
     } else {
       // Run it once the observation has loaded; v then Shift+C runs both.
-      if (!wanted || wanted.id !== current.id) wanted = { id: current.id, tools: new Set() };
-      wanted.tools.add(tool);
+      // Each press keeps its own highlight (or none); a new highlight retires the
+      // presses made with a different one, as it does once loaded.
+      if (!wanted || wanted.id !== current.id) wanted = { id: current.id, tools: new Map() };
+      // Each press is its own request, keyed by tool and highlight.
+      if (highlight) for (const [k, e] of wanted.tools) if (e.highlight && e.highlight !== highlight) wanted.tools.delete(k);
+      wanted.tools.set(`${tool}|${highlight || ""}`, { tool, highlight });
       load(current.id);
     }
   }
@@ -187,7 +199,7 @@
       if (!ourKey(e)) return;
       e.stopPropagation();
       e.preventDefault();
-      if (type === "keydown" && !e.repeat) openTool(TOOL_KEYS[e.key]);
+      if (type === "keydown" && !e.repeat) openTool(TOOL_KEYS[e.key], window.FBVUi.trusted(e));
     }, true);
   }
 

@@ -151,7 +151,8 @@ async function visionUsage(key) {
 
 async function geocode(q) {
   const url = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q=" + encodeURIComponent(q);
-  const r = await fetch(url, { credentials: "omit", headers: { "Accept-Language": "en" } });
+  // The page stops waiting after 8 s; end the request then too, so stalled ones don't pile up.
+  const r = await fetch(url, { credentials: "omit", headers: { "Accept-Language": "en" }, signal: AbortSignal.timeout(8000) });
   if (!r.ok) return { ok: false, error: `OpenStreetMap lookup failed (HTTP ${r.status}).` };
   const rows = await r.json();
   return {

@@ -22,7 +22,7 @@ It also works in **iNaturalist's Identify** (`inaturalist.org/observations/ident
 | vision.mycomap.org (API v1, keeps nothing) | photos re-encoded to ≤1024 px without EXIF; the place and date if set |
 | OpenAI, through your local `codex` | photos (≤1600 px), post text, group name, up to 10 visible comments, date, place name |
 | api.inaturalist.org | the id of the observation you open (public API, no cookies) |
-| nominatim.openstreetmap.org | only place names you look up, or Codex's place guess when you click "Use for Vision" |
+| nominatim.openstreetmap.org | only place names you look up or highlight, or Codex's place guess when you click "Use for Vision" |
 
 **Codex runs locked down**, because the prompt carries text written by other people:
 - all of its tools switched off (every one Codex 0.177.3 has): no shell or command execution, no file or image reading, no browser or computer use, no connected apps or plugins, no sub-agents, no web search. It sees only the photos and text the extension sends.
@@ -44,6 +44,7 @@ The read-only sandbox alone isn't enough: it still lets commands read any file o
 **Place for Vision:**
 - **Default:** Vision gets only the photos and a date: the post date when it can be read, otherwise today.
 - **Setting one:** use the card's **Place** box:
+  - highlight the place in the post (or its comments), then press **Vision** or **Codex**: it's looked up and sent with that first request. A highlight outside the post, longer than 100 characters, or over more than one line is ignored. It takes a real click or key press, so a page script can't send your selection. On iNaturalist it works in Identify, also with the `v` and Shift+C keys, but not on an observation's own page, which usually has coordinates anyway.
   - type a place, or paste `lat, lng`
   - pick a saved place
   - click **Use for Vision** under Codex's place guess

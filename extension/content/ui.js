@@ -113,11 +113,32 @@
     return `${name} ⚠`;
   }
 
-  function createBar(st, act) {
+  // unit: the post element this button sits in, where a highlight for it may be.
+  function createBar(st, act, unit) {
     const { host, shadow } = shadowHost("fbv-bar");
     host.style.display = "block";
-    const v = h("button", { title: "Identify with MycoMap Vision", onclick: (e) => { stop(e); act.clickTool(st, "vision"); } });
-    const c = h("button", { title: "Identify with Codex (reads the post text too)", onclick: (e) => { stop(e); act.clickTool(st, "codex"); } });
+    // A place highlighted in the post goes with a real click (never one a page
+    // script made). A mouse click uses what was highlighted when its own press
+    // went down on that button, and the press keeps the page's selection from
+    // collapsing; a keyboard press reads the selection as it is.
+    let picked = null;
+    const press = (tool) => ({
+      onmousedown: (e) => {
+        if (e.button !== 0) return;
+        picked = { tool, text: api.trusted(e) ? act.highlightedText(st, unit) : null };
+        e.preventDefault();
+      },
+      onclick: (e) => {
+        stop(e);
+        let text = null;
+        if (api.trusted(e)) text = e.detail > 0 ? (picked && picked.tool === tool ? picked.text : null) : act.highlightedText(st, unit);
+        picked = null;
+        act.clickTool(st, tool, text);
+      },
+    });
+    const hint = " · highlight a place in the post first to send it as the place";
+    const v = h("button", Object.assign({ title: "Identify with MycoMap Vision" + hint }, press("vision")));
+    const c = h("button", Object.assign({ title: "Identify with Codex (reads the post text too)" + hint }, press("codex")));
     shadow.append(h("div", { class: "bar" }, h("div", { class: "split" }, v, c)));
     const bar = {
       host,
@@ -151,6 +172,7 @@
       this.box = h("div", { class: "card" });
       this.metaSec = h("div", {});
       this.placeSec = h("div", {});
+      this.placeNote = h("div", {}); // highlight lookup and other matches; redrawn without touching the editor
       this.dateSec = h("div", {});
       this.visionSec = h("div", { class: "sec" });
       this.codexSec = h("div", { class: "sec" });
@@ -228,8 +250,9 @@
       if (this.placePost !== st || this.displayedPlace !== placeKey) {
         this.placePost = st;
         this.displayedPlace = placeKey;
-        this.placeSec.replaceChildren(this.placeEditor());
+        this.placeSec.replaceChildren(this.placeEditor(), this.placeNote);
       }
+      this.placeNote.replaceChildren(...this.placeNoteParts());
 
       // date
       const date = h("input", { type: "date", value: st.date || "" });
@@ -237,6 +260,30 @@
       this.dateSec.replaceChildren(h("div", { class: "row" }, h("span", { class: "lbl" }, "Date"), date,
         h("span", { class: "muted" }, st.date ? ({ post: "(post date)", observed: "(observed)", today: "(today)" }[st.dateFrom] || "") : "(none: not sent)"),
         !st.date ? h("button", { class: "b", onclick: () => act.setDate(st, today()) }, "Today") : null));
+    }
+
+    // The highlight's lookup, or the other matches it found.
+    placeNoteParts() {
+      const st = this.st;
+      const p = st.place;
+      const look = st.placeLookup;
+      if (look) {
+        const q = `“${look.query}”`;
+        return [h("div", { class: look.status === "looking" ? "muted" : "err" },
+          look.status === "looking" ? [h("span", { class: "spin" }), ` Looking up your highlight ${q}…`]
+            : look.status === "notfound" ? `Couldn't find your highlight ${q} on the map, so the place was left as it was.`
+              : `Couldn't look up your highlight ${q} (${look.error}), so the place was left as it was.`)];
+      }
+      if (!p || p.source !== "highlight" || !p.query || p.query === p.label) return [];
+      const alts = st.placeAlternatives || [];
+      const parts = [h("div", { class: "muted" }, alts.length
+        ? `You highlighted “${p.query}”. Not this one? Pick another match, or type a better one above:`
+        : `You highlighted “${p.query}”. Wrong match? Type a better one above.`)];
+      if (alts.length) {
+        const choose = this.placeChoose || ((x) => this.act.setPlace(st, x));
+        parts.push(h("div", { class: "picks alts" }, alts.map((x) => h("button", { class: "b", onclick: () => choose(x) }, x.label))));
+      }
+      return parts;
     }
 
     placeEditor() {
@@ -247,7 +294,7 @@
       const options = h("div", { hidden: true });
       const row = h("div", { class: "row" }, h("span", { class: "lbl" }, "Place"), input);
       if (p) {
-        const sources = { group: "group default", typed: "you", saved: "saved", codex: "from Codex", coords: "coordinates", inat: "observation" };
+        const sources = { group: "group default", typed: "you", saved: "saved", codex: "from Codex", coords: "coordinates", inat: "observation", highlight: "from your highlight" };
         row.append(h("span", { class: "muted" }, `(${sources[p.source] || p.source})`),
           h("button", { class: "b", onclick: () => act.clearPlace(st) }, "Clear"));
         if (p.source === "group" && st.info.groupId) {
@@ -268,6 +315,7 @@
         this.placePost = null;
         act.setPlace(st, place, { group: groupBox.checked, save: saveBox.checked });
       };
+      this.placeChoose = choose; // other matches for a highlight go through the same boxes
       let lookup = 0;
       input.addEventListener("input", () => {
         lookup++;
@@ -477,5 +525,8 @@
     }
   }
 
-  root.FBVUi = { createBar, Card, parseCoords, shortLabel, syncTheme, isDarkBehind };
+  // Only an event the browser made (a real press) may send what you highlighted.
+  // Tests replace this, since their events are never trusted.
+  const api = { createBar, Card, parseCoords, shortLabel, syncTheme, isDarkBehind, trusted: (e) => e.isTrusted };
+  root.FBVUi = api;
 })(window);

@@ -109,7 +109,7 @@
       const codex = st.codex.status !== "idle";
       if (vision) st.vision = { status: "running" };
       if (codex) {
-        cancelCodex(st);
+        stopCodex(st);
         st.codex = { status: "running", phase: "Waiting for photo selection…" };
       }
       const pendingCodex = st.codex;
@@ -167,6 +167,8 @@
       // was opened): a Vision answer for the old ones is asked again.
       if (askedFor(st) !== st.visionAsked) rerunVisionIfShown(st);
       const port = browser.runtime.connect({ name: "codex" });
+      const askedPlace = placeKey(st.place);
+      run.askedPlace = askedPlace; // the place this run sends, see clickTool
       const started = Date.now();
       const timer = setInterval(() => {
         if (st.codex.port !== port) return clearInterval(timer);
@@ -189,7 +191,7 @@
         if (st.codex.port !== port) return;
         if (m.type === "status") {
           if (m.phase) st.codex.phase = m.phase;
-        } else if (m.type === "result") finish({ status: "done", data: m.data });
+        } else if (m.type === "result") finish({ status: "done", data: m.data, askedPlace });
         else if (m.type === "error") finish({ status: "error", error: m.message });
       });
       port.onDisconnect.addListener(() => {
@@ -208,7 +210,14 @@
       });
     }
 
+    // The Cancel button: also retires a Codex press still waiting on its
+    // highlight's lookup. Internal restarts (photo edits) use stopCodex.
     function cancelCodex(st) {
+      st.codexCancels = (st.codexCancels || 0) + 1;
+      stopCodex(st);
+    }
+
+    function stopCodex(st) {
       const port = st.codex.port;
       st.codex = idle();
       if (port) {
@@ -222,6 +231,9 @@
       refresh(st, "codex");
     }
 
+    const LOOKUP_MS = 8000;
+    const placeKey = (p) => (p ? `${p.lat},${p.lng}` : "");
+
     // The place and date a Vision request carries.
     function askedFor(st) {
       return JSON.stringify([st.place ? [st.place.lat, st.place.lng] : null, st.date || null]);
@@ -232,7 +244,23 @@
       else if (st.vision.status === "done" || st.vision.status === "error") runVision(st);
     }
 
+    // Counts the times the post's place was replaced by hand or by a highlight
+    // (a failed lookup replaces nothing), so a slow save can tell it lost the card.
+    function placeChanged(st) {
+      st.placeVersion = (st.placeVersion || 0) + 1;
+      return st.placeVersion;
+    }
+
+    // A place set or cleared by hand wins over a highlight still being looked up.
+    function dropLookup(st) {
+      st.lookupToken = (st.lookupToken || 0) + 1;
+      st.placeLookup = null;
+      st.placeAlternatives = null;
+    }
+
     async function setPlace(st, place, opts) {
+      dropLookup(st);
+      const version = placeChanged(st);
       st.place = place;
       st.placeCleared = false;
       if (opts && opts.group && st.info.groupId) {
@@ -241,7 +269,8 @@
         });
         prefs.groupPlaces = groupPlaces;
         await browser.storage.local.set({ groupPlaces });
-        st.place = Object.assign({}, place, { source: "group" });
+        // A highlight or another place set while saving owns the card now.
+        if (st.placeVersion === version) st.place = Object.assign({}, place, { source: "group" });
         followGroup(st.info.groupId, st);
       }
       if (opts && opts.save && !prefs.savedPlaces.some((p) => p.label === place.label)) {
@@ -255,6 +284,8 @@
     }
 
     function clearPlace(st) {
+      dropLookup(st);
+      placeChanged(st);
       st.place = null;
       st.placeCleared = true;
       refresh(st, "meta");
@@ -297,15 +328,38 @@
       rerunVisionIfShown(st);
     }
 
+    // "Use for Vision" on Codex's place guess: a place chosen by hand when clicked,
+    // so it retires a highlight still being looked up; a newer choice made while
+    // its own lookup is out wins over it.
     async function useCodexPlace(st, text, button) {
+      const press = {};
+      st.codexPlacePress = press; // the newest press owns the button's label
       if (button) button.textContent = "Looking up…";
-      const r = await geocode(text);
+      dropLookup(st);
+      refresh(st, "meta");
+      const version = st.placeVersion || 0;
+      const token = st.lookupToken || 0;
+      const r = await geocodeWithin(text);
+      if ((st.placeVersion || 0) !== version || (st.lookupToken || 0) !== token) {
+        if (button && st.codexPlacePress === press) button.textContent = "Use for Vision";
+        return;
+      }
       if (!r.ok || !r.results.length) {
         if (button) button.textContent = r.ok ? "Not found on the map" : "Lookup failed";
         return;
       }
       const best = r.results[0];
       setPlace(st, { label: best.label, lat: best.lat, lng: best.lng, source: "codex", query: text });
+    }
+
+    // A lookup that gives up after a while, so a stalled one can't hold anything back.
+    async function geocodeWithin(q) {
+      let timer;
+      const r = await Promise.race([geocode(q), new Promise((res) => {
+        timer = setTimeout(() => res({ ok: false, error: "no answer in time" }), site.lookupMs || LOOKUP_MS);
+      })]);
+      clearTimeout(timer);
+      return r;
     }
 
     function geocode(q) {
@@ -325,17 +379,114 @@
       }
     }
 
-    function clickTool(st, tool) {
+    // ------------------------------------------------------------ highlighted place
+
+    // Where a highlight for this post may be: what the site says (its element,
+    // checked to still show this post), else the post's element.
+    // el: the element of the button pressed, when it has one (a post can show twice).
+    function highlightScope(st, el) {
+      const scope = site.highlightScope ? site.highlightScope(st, el) : el || st.unit;
+      return scope && scope.isConnected ? scope : null;
+    }
+
+    // Text highlighted inside scope: on one line and 2 to 100 characters.
+    // Anything else is a stray selection and is ignored.
+    function selectionIn(scope) {
+      if (!scope) return null;
+      const sel = document.getSelection && document.getSelection();
+      if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+      const raw = sel.toString().trim();
+      if (!raw || /[\r\n]/.test(raw)) return null;
+      const text = raw.replace(/\s+/g, " ");
+      if (text.length < 2 || text.length > 100) return null;
+      for (let i = 0; i < sel.rangeCount; i++) {
+        if (!scope.contains(sel.getRangeAt(i).commonAncestorContainer)) return null;
+      }
+      return text;
+    }
+
+    // Text you highlighted in this post before pressing its button.
+    const highlightedText = (st, el) => selectionIn(highlightScope(st, el));
+
+    // Look the highlight up and make it this post's place, before the run that
+    // follows, so its first request carries it. Resolves false when a newer
+    // highlight or a place set by hand has taken over. Clicks with the same
+    // highlight while it's looked up (Vision, then Codex) share the lookup, so
+    // each still runs.
+    function placeFromHighlight(st, text) {
+      const pending = st.highlightLookup;
+      if (pending && pending.text === text && pending.token === st.lookupToken) return pending.promise;
+      dropLookup(st);
+      const token = st.lookupToken;
+      const promise = lookUpHighlight(st, text, token);
+      const entry = { text, token, promise };
+      st.highlightLookup = entry;
+      // Shared only while pending: a later click with the same text looks it up again.
+      const release = () => { if (st.highlightLookup === entry) st.highlightLookup = null; };
+      promise.then(release, release);
+      return promise;
+    }
+
+    async function lookUpHighlight(st, text, token) {
+      st.placeLookup = { query: text, status: "looking" };
+      refresh(st, "meta");
+      let place = null;
+      let failure = null;
+      let others = [];
+      const coords = root.FBVUi.parseCoords(text);
+      if (coords) {
+        place = { label: `${coords.lat}, ${coords.lng}`, lat: coords.lat, lng: coords.lng };
+      } else {
+        // A stalled lookup mustn't hold the run back: give up after a while.
+        const r = await geocodeWithin(text);
+        if (r && r.ok && r.results.length) {
+          place = { label: r.results[0].label, lat: r.results[0].lat, lng: r.results[0].lng };
+          others = r.results.slice(1); // "Santa Cruz" has many: offer the rest as one-click fixes
+        }
+        else failure = r && r.ok ? { status: "notfound" } : { status: "failed", error: (r && r.error) || "lookup failed" };
+      }
+      if (st.lookupToken !== token) return false;
+      if (!place) {
+        st.placeLookup = Object.assign({ query: text }, failure);
+        refresh(st, "meta");
+        return "failed";
+      }
+      st.placeLookup = null;
+      st.placeAlternatives = others.length ? others.map((x) => ({ label: x.label, lat: x.lat, lng: x.lng, source: "highlight", query: text })) : null;
+      const before = askedFor(st);
+      placeChanged(st);
+      st.place = Object.assign(place, { source: "highlight", query: text });
+      st.placeCleared = false;
+      refresh(st, "meta");
+      refresh(st, "codex");
+      if (askedFor(st) === before) return "same";
+      rerunVisionIfShown(st);
+      return "changed";
+    }
+
+    // highlight: text you highlighted in the post (see highlightedText), or null.
+    async function clickTool(st, tool, highlight) {
       st.dismissed = false; // see act.closed
       syncGroupPlace(st); // the group's place may have changed since this post was decorated
       showCard(st);
+      const cancels = st.codexCancels || 0;
+      const looked = highlight ? await placeFromHighlight(st, highlight) : null;
+      if (looked === false) return; // a newer highlight or a place set by hand took over
+      if (tool === "codex" && (st.codexCancels || 0) !== cancels) return; // Codex was cancelled during the lookup
       const t = st[tool];
+      // Codex is running or done with another place (another press got there
+      // during the lookup): this press asked for the highlighted one, so run again.
+      if (tool === "codex" && (looked === "changed" || looked === "same") && t.askedPlace !== undefined && t.askedPlace !== placeKey(st.place)) {
+        stopCodex(st);
+        runCodex(st);
+        return;
+      }
       if (t.status === "idle" || t.status === "error") (tool === "vision" ? runVision : runCodex)(st);
     }
 
     const act = {
       clickTool, runVision, runCodex, cancelCodex, setPlace, clearPlace, forgetGroupPlace,
-      editPhotos, setDate, useCodexPlace, geocode, copy,
+      editPhotos, setDate, useCodexPlace, geocode, copy, highlightedText, selectionIn,
       savedPlaces: () => prefs.savedPlaces,
       openOptions: () => browser.runtime.sendMessage({ type: "openOptions" }),
       // The card's × was pressed on this post: on iNaturalist it then stays closed
