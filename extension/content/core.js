@@ -328,15 +328,20 @@
       rerunVisionIfShown(st);
     }
 
+    // "Use for Vision" on Codex's place guess: a place chosen by hand when clicked,
+    // so it retires a highlight still being looked up; a newer choice made while
+    // its own lookup is out wins over it.
     async function useCodexPlace(st, text, button) {
+      const press = {};
+      st.codexPlacePress = press; // the newest press owns the button's label
       if (button) button.textContent = "Looking up…";
+      dropLookup(st);
+      refresh(st, "meta");
       const version = st.placeVersion || 0;
       const token = st.lookupToken || 0;
-      const r = await geocode(text);
-      // The place changed, or a highlight started its lookup, while this one was
-      // out: that newer choice owns the card.
+      const r = await geocodeWithin(text);
       if ((st.placeVersion || 0) !== version || (st.lookupToken || 0) !== token) {
-        if (button) button.textContent = "Use for Vision";
+        if (button && st.codexPlacePress === press) button.textContent = "Use for Vision";
         return;
       }
       if (!r.ok || !r.results.length) {
@@ -345,6 +350,16 @@
       }
       const best = r.results[0];
       setPlace(st, { label: best.label, lat: best.lat, lng: best.lng, source: "codex", query: text });
+    }
+
+    // A lookup that gives up after a while, so a stalled one can't hold anything back.
+    async function geocodeWithin(q) {
+      let timer;
+      const r = await Promise.race([geocode(q), new Promise((res) => {
+        timer = setTimeout(() => res({ ok: false, error: "no answer in time" }), site.lookupMs || LOOKUP_MS);
+      })]);
+      clearTimeout(timer);
+      return r;
     }
 
     function geocode(q) {
@@ -423,11 +438,7 @@
         place = { label: `${coords.lat}, ${coords.lng}`, lat: coords.lat, lng: coords.lng };
       } else {
         // A stalled lookup mustn't hold the run back: give up after a while.
-        let timer;
-        const r = await Promise.race([geocode(text), new Promise((res) => {
-          timer = setTimeout(() => res({ ok: false, error: "no answer in time" }), site.lookupMs || LOOKUP_MS);
-        })]);
-        clearTimeout(timer);
+        const r = await geocodeWithin(text);
         if (r && r.ok && r.results.length) {
           place = { label: r.results[0].label, lat: r.results[0].lat, lng: r.results[0].lng };
           others = r.results.slice(1); // "Santa Cruz" has many: offer the rest as one-click fixes

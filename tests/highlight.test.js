@@ -425,3 +425,20 @@ test("a slow “Use for Vision” lookup doesn't override a newer highlight", as
   assert.equal(vision.length, 1);
   assert.equal(vision[0].msg.place.label, "Santa Cruz, California");
 });
+
+test("“Use for Vision” clicked while a highlight is looked up is the newer choice and wins", async () => {
+  const pending = {};
+  const { core, st, vision, highlight } = setup({ geocode: (q) => new Promise((r) => (pending[q] = r)) });
+  highlight("text", "Santa Cruz");
+  core.act.clickTool(st, "vision", core.act.highlightedText(st));
+  await settle();
+  core.act.useCodexPlace(st, "Monterey", null);
+  await settle();
+  pending["Santa Cruz"]({ ok: true, results: [{ label: "Santa Cruz, California", lat: 36.97, lng: -122.03 }] });
+  await settle();
+  pending.Monterey({ ok: true, results: [{ label: "Monterey, California", lat: 36.6, lng: -121.9 }] });
+  await settle();
+  assert.equal(st.place.label, "Monterey, California");
+  assert.equal(st.place.source, "codex");
+  assert.equal(vision.length, 0, "the retired highlighted press doesn't start Vision");
+});
