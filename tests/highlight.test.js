@@ -409,3 +409,19 @@ test("a failed lookup doesn't stop a slow group save from making the post follow
   await saving;
   assert.equal(st.place.source, "group");
 });
+
+test("a slow “Use for Vision” lookup doesn't override a newer highlight", async () => {
+  const pending = {};
+  const { core, st, vision, highlight } = setup({ geocode: (q) => new Promise((r) => (pending[q] = r)) });
+  core.act.useCodexPlace(st, "Monterey", null); // Codex's guess, looking up
+  highlight("text", "Santa Cruz");
+  core.act.clickTool(st, "vision", core.act.highlightedText(st));
+  await settle();
+  pending.Monterey({ ok: true, results: [{ label: "Monterey, California", lat: 36.6, lng: -121.9 }] });
+  await settle();
+  pending["Santa Cruz"]({ ok: true, results: [{ label: "Santa Cruz, California", lat: 36.97, lng: -122.03 }] });
+  await settle();
+  assert.equal(st.place.label, "Santa Cruz, California");
+  assert.equal(vision.length, 1);
+  assert.equal(vision[0].msg.place.label, "Santa Cruz, California");
+});

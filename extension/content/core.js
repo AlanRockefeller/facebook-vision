@@ -330,7 +330,15 @@
 
     async function useCodexPlace(st, text, button) {
       if (button) button.textContent = "Looking up…";
+      const version = st.placeVersion || 0;
+      const token = st.lookupToken || 0;
       const r = await geocode(text);
+      // The place changed, or a highlight started its lookup, while this one was
+      // out: that newer choice owns the card.
+      if ((st.placeVersion || 0) !== version || (st.lookupToken || 0) !== token) {
+        if (button) button.textContent = "Use for Vision";
+        return;
+      }
       if (!r.ok || !r.results.length) {
         if (button) button.textContent = r.ok ? "Not found on the map" : "Lookup failed";
         return;
