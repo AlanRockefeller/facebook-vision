@@ -19,8 +19,12 @@ Line two</pre><p id="coords">36.97, -122.03</p><p id="nowhere">Atlantis Deep</p>
   <div id="other"><p id="elsewhere">Marin County</p></div>
 </body>`;
 
+const windows = [];
+test.after(() => windows.forEach((w) => w.close())); // stops the Codex runs' timers
+
 function setup({ geocode, stored } = {}) {
   const w = new JSDOM(HTML, { url: "https://www.facebook.com/", runScripts: "outside-only" }).window;
+  windows.push(w);
   const vision = [];
   const lookups = [];
   geocode = geocode || ((q) => ({ ok: true, results: [{ label: q + ", California, United States", lat: 36.97, lng: -122.03 }] }));
@@ -161,8 +165,11 @@ test("a place set by hand while the highlight is looked up wins", async () => {
   assert.equal(vision.length, 0, "the superseded click doesn't run");
 });
 
+const click = (w, el, detail) => el.dispatchEvent(new w.MouseEvent("click", { bubbles: true, cancelable: true, detail }));
+
 test("the button reads the highlight on mouse-down and keeps the page's selection", async () => {
   const { w, core, st, vision, lookups, highlight } = setup();
+  w.FBVUi.trusted = () => true; // jsdom's events are never trusted; a real press is
   const bar = w.FBVUi.createBar(st, core.act);
   w.document.body.append(bar.host);
   const [v] = bar.host.shadowRoot.querySelectorAll(".split button");
@@ -171,8 +178,94 @@ test("the button reads the highlight on mouse-down and keeps the page's selectio
   v.dispatchEvent(down);
   assert.ok(down.defaultPrevented, "the press doesn't collapse the selection");
   w.getSelection().removeAllRanges(); // even if the browser clears it anyway
-  v.click();
+  click(w, v, 1);
   await settle();
   assert.deepEqual(lookups, ["Santa Cruz"]);
   assert.equal(vision[0].msg.place.source, "highlight");
+});
+
+test("a click a page script made never sends the highlight", async () => {
+  const { w, core, st, vision, lookups, highlight } = setup();
+  const bar = w.FBVUi.createBar(st, core.act);
+  w.document.body.append(bar.host);
+  const [v] = bar.host.shadowRoot.querySelectorAll(".split button");
+  highlight("text", "Santa Cruz");
+  v.dispatchEvent(new w.MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+  click(w, v, 1);
+  await settle();
+  assert.deepEqual(lookups, []);
+  assert.equal(vision.length, 1, "it still runs, as before, without the highlight");
+  assert.equal(vision[0].msg.place, null);
+});
+
+test("a keyboard press reads the selection now, not an abandoned mouse press", async () => {
+  const { w, core, st, vision, lookups, highlight } = setup();
+  w.FBVUi.trusted = () => true;
+  const bar = w.FBVUi.createBar(st, core.act);
+  w.document.body.append(bar.host);
+  const [v] = bar.host.shadowRoot.querySelectorAll(".split button");
+  highlight("text", "Santa Cruz");
+  v.dispatchEvent(new w.MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 })); // released elsewhere: no click
+  w.getSelection().removeAllRanges();
+  click(w, v, 0); // Enter or Space
+  await settle();
+  assert.deepEqual(lookups, []);
+  assert.equal(vision[0].msg.place, null);
+});
+
+test("Vision then Codex with the same highlight share one lookup, and both run", async () => {
+  let release;
+  const { w, core, st, vision, lookups, highlight } = setup({ geocode: () => new Promise((r) => (release = r)) });
+  let connects = 0;
+  w.browser.runtime.connect = () => {
+    connects++;
+    return { onMessage: { addListener() {} }, onDisconnect: { addListener() {} }, postMessage() {}, disconnect() {} };
+  };
+  highlight("text", "Santa Cruz");
+  core.act.clickTool(st, "vision", core.act.highlightedText(st));
+  core.act.clickTool(st, "codex", core.act.highlightedText(st));
+  await settle();
+  release({ ok: true, results: [{ label: "Santa Cruz, California", lat: 36.97, lng: -122.03 }] });
+  await settle();
+  assert.deepEqual(lookups, ["Santa Cruz"]);
+  assert.equal(vision.length, 1);
+  assert.equal(vision[0].msg.place.label, "Santa Cruz, California");
+  assert.equal(connects, 1, "Codex ran too");
+});
+
+test("the lookup's progress doesn't wipe what you're typing in the Place box", async () => {
+  let release;
+  const { core, st, highlight, card } = setup({ geocode: () => new Promise((r) => (release = r)) });
+  core.showCard(st);
+  const input = card().querySelector('input[aria-label="Place"]');
+  input.value = "Monterey";
+  highlight("text", "Santa Cruz");
+  core.act.clickTool(st, "codex", core.act.highlightedText(st));
+  await settle();
+  assert.match(card().textContent, /Looking up your highlight/);
+  assert.equal(card().querySelector('input[aria-label="Place"]'), input, "same editor");
+  assert.equal(input.value, "Monterey");
+  release({ ok: true, results: [] });
+  await settle();
+  assert.match(card().textContent, /Couldn't find your highlight/);
+  assert.equal(input.value, "Monterey");
+});
+
+test("picking another match honours the save and group boxes", async () => {
+  const results = [
+    { label: "Santa Cruz de Tenerife, Spain", lat: 28.46, lng: -16.25 },
+    { label: "Santa Cruz, California", lat: 36.97, lng: -122.03 },
+  ];
+  const { w, core, st, highlight, card } = setup({ geocode: () => ({ ok: true, results }) });
+  const saved = [];
+  w.browser.storage.local.set = async (o) => { saved.push(o); };
+  highlight("text", "Santa Cruz");
+  core.act.clickTool(st, "codex", core.act.highlightedText(st));
+  await settle();
+  const saveBox = [...card().querySelectorAll("label")].find((l) => /saved places/.test(l.textContent)).querySelector("input");
+  saveBox.checked = true;
+  [...card().querySelectorAll(".alts button")].find((b) => /California/.test(b.textContent)).click();
+  await settle();
+  assert.equal(st.place.label, "Santa Cruz, California");
+  assert.ok(saved.some((o) => o.savedPlaces && o.savedPlaces.some((x) => x.label === "Santa Cruz, California")), "added to saved places");
 });

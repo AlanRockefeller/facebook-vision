@@ -27,7 +27,12 @@
   }
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const core = window.FBVCore.makeCore({ reload });
+  const core = window.FBVCore.makeCore({
+    reload,
+    // A highlight counts only in the post's element while it still shows this
+    // post (Facebook recycles feed elements).
+    highlightScope: (st) => (st.unit && unitIds.get(st.unit) === st.id ? st.unit : null),
+  });
   const { posts, act } = core;
 
   function stateFor(unit) {

@@ -38,6 +38,12 @@
   }
 
   const core = window.FBVCore.makeCore({
+    // A highlight counts only inside Identify's modal while it shows this
+    // observation (React reuses the modal). On an observation's own page it's off.
+    highlightScope: (st) => {
+      const cur = Inat.currentObservation(document, location);
+      return cur && cur.modal && `inat:${cur.id}` === st.id ? cur.modal : null;
+    },
     // Identify's modal takes focus back from anything outside it, so the card's
     // inputs only work when the card lives inside the modal.
     cardParent: () => (current && current.modal) || document.body,
@@ -123,9 +129,9 @@
     // A card closed with × stays closed on that observation until its button is
     // pressed again.
     if (wanted) {
-      const tools = wanted.tools;
+      const { tools, highlight } = wanted;
       wanted = null;
-      for (const tool of tools) act.clickTool(st, tool);
+      for (const tool of tools) act.clickTool(st, tool, highlight);
     }
     const cardSt = core.cardState();
     if (cardSt !== st) {
@@ -158,16 +164,19 @@
     return false;
   }
 
-  function openTool(tool) {
+  // trusted: a real key press, which may send what you highlighted.
+  function openTool(tool, trusted) {
     current = Inat.currentObservation(document, location);
     if (!current) return;
+    const highlight = trusted && current.modal ? act.selectionIn(current.modal) : null;
     const st = posts.get(`inat:${current.id}`);
     if (st) {
-      act.clickTool(st, tool, act.highlightedText(st));
+      act.clickTool(st, tool, highlight);
     } else {
       // Run it once the observation has loaded; v then Shift+C runs both.
-      if (!wanted || wanted.id !== current.id) wanted = { id: current.id, tools: new Set() };
+      if (!wanted || wanted.id !== current.id) wanted = { id: current.id, tools: new Set(), highlight: null };
       wanted.tools.add(tool);
+      if (highlight) wanted.highlight = highlight;
       load(current.id);
     }
   }
@@ -187,7 +196,7 @@
       if (!ourKey(e)) return;
       e.stopPropagation();
       e.preventDefault();
-      if (type === "keydown" && !e.repeat) openTool(TOOL_KEYS[e.key]);
+      if (type === "keydown" && !e.repeat) openTool(TOOL_KEYS[e.key], window.FBVUi.trusted(e));
     }, true);
   }
 

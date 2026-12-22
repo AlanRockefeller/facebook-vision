@@ -44,7 +44,7 @@ The read-only sandbox alone isn't enough: it still lets commands read any file o
 **Place for Vision:**
 - **Default:** Vision gets only the photos and a date: the post date when it can be read, otherwise today.
 - **Setting one:** use the card's **Place** box:
-  - highlight the place in the post (or its comments), then press **Vision** or **Codex**: it's looked up and sent with that first request. A highlight outside the post, longer than 100 characters, or over more than one line is ignored. On iNaturalist this also works with the `v` and Shift+C keys.
+  - highlight the place in the post (or its comments), then press **Vision** or **Codex**: it's looked up and sent with that first request. A highlight outside the post, longer than 100 characters, or over more than one line is ignored. It takes a real click or key press, so a page script can't send your selection. On iNaturalist it works in Identify, also with the `v` and Shift+C keys, but not on an observation's own page, which usually has coordinates anyway.
   - type a place, or paste `lat, lng`
   - pick a saved place
   - click **Use for Vision** under Codex's place guess

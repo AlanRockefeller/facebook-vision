@@ -336,30 +336,48 @@
 
     // ------------------------------------------------------------ highlighted place
 
-    // Text you highlighted in this post before pressing its button: on one line,
-    // 2 to 100 characters, and inside the post (on iNaturalist, the observation).
+    // Where a highlight for this post may be: what the site says (its element,
+    // checked to still show this post), else the post's element.
+    function highlightScope(st) {
+      const scope = site.highlightScope ? site.highlightScope(st) : st.unit;
+      return scope && scope.isConnected ? scope : null;
+    }
+
+    // Text highlighted inside scope: on one line and 2 to 100 characters.
     // Anything else is a stray selection and is ignored.
-    function highlightedText(st) {
+    function selectionIn(scope) {
+      if (!scope) return null;
       const sel = document.getSelection && document.getSelection();
       if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
       const raw = sel.toString().trim();
       if (!raw || /[\r\n]/.test(raw)) return null;
       const text = raw.replace(/\s+/g, " ");
       if (text.length < 2 || text.length > 100) return null;
-      const scope = st.unit || (st.info.site === "inat" ? document.body : null);
-      if (!scope || !scope.isConnected) return null;
       for (let i = 0; i < sel.rangeCount; i++) {
         if (!scope.contains(sel.getRangeAt(i).commonAncestorContainer)) return null;
       }
       return text;
     }
 
+    // Text you highlighted in this post before pressing its button.
+    const highlightedText = (st) => selectionIn(highlightScope(st));
+
     // Look the highlight up and make it this post's place, before the run that
     // follows, so its first request carries it. Resolves false when a newer
-    // highlight or a place set by hand has taken over.
-    async function placeFromHighlight(st, text) {
+    // highlight or a place set by hand has taken over. Clicks with the same
+    // highlight while it's looked up (Vision, then Codex) share the lookup, so
+    // each still runs.
+    function placeFromHighlight(st, text) {
+      const pending = st.highlightLookup;
+      if (pending && pending.text === text && pending.token === st.lookupToken) return pending.promise;
       dropLookup(st);
       const token = st.lookupToken;
+      const promise = lookUpHighlight(st, text, token);
+      st.highlightLookup = { text, token, promise };
+      return promise;
+    }
+
+    async function lookUpHighlight(st, text, token) {
       st.placeLookup = { query: text, status: "looking" };
       refresh(st, "meta");
       let place = null;
@@ -405,7 +423,7 @@
 
     const act = {
       clickTool, runVision, runCodex, cancelCodex, setPlace, clearPlace, forgetGroupPlace,
-      editPhotos, setDate, useCodexPlace, geocode, copy, highlightedText,
+      editPhotos, setDate, useCodexPlace, geocode, copy, highlightedText, selectionIn,
       savedPlaces: () => prefs.savedPlaces,
       openOptions: () => browser.runtime.sendMessage({ type: "openOptions" }),
       // The card's × was pressed on this post: on iNaturalist it then stays closed
