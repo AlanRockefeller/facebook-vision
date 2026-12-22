@@ -131,7 +131,7 @@
     if (wanted) {
       const { tools } = wanted;
       wanted = null;
-      for (const [tool, highlight] of tools) act.clickTool(st, tool, highlight);
+      for (const { tool, highlight } of tools.values()) act.clickTool(st, tool, highlight);
     }
     const cardSt = core.cardState();
     if (cardSt !== st) {
@@ -150,7 +150,7 @@
   // still comments, but its "Leaves" annotation keys (v n, v b, v g, v c) no
   // longer work: otherwise v then c, pressed quickly, would add "Colored Leaves"
   // instead of opening the comment box.
-  let wanted = null; // { id, tools: Set } asked for before the observation had loaded
+  let wanted = null; // { id, tools: Map "tool|highlight" -> { tool, highlight } } pressed before the observation had loaded
 
   function typing(e) {
     const t = (e.composedPath && e.composedPath()[0]) || e.target;
@@ -177,9 +177,9 @@
       // Each press keeps its own highlight (or none); a new highlight retires the
       // presses made with a different one, as it does once loaded.
       if (!wanted || wanted.id !== current.id) wanted = { id: current.id, tools: new Map() };
-      if (highlight) for (const [t, h] of wanted.tools) if (h && h !== highlight) wanted.tools.delete(t);
-      // A plain press doesn't drop a queued highlighted press for the same tool.
-      if (highlight || !wanted.tools.get(tool)) wanted.tools.set(tool, highlight);
+      // Each press is its own request, keyed by tool and highlight.
+      if (highlight) for (const [k, e] of wanted.tools) if (e.highlight && e.highlight !== highlight) wanted.tools.delete(k);
+      wanted.tools.set(`${tool}|${highlight || ""}`, { tool, highlight });
       load(current.id);
     }
   }

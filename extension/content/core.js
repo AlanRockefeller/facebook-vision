@@ -109,7 +109,7 @@
       const codex = st.codex.status !== "idle";
       if (vision) st.vision = { status: "running" };
       if (codex) {
-        cancelCodex(st);
+        stopCodex(st);
         st.codex = { status: "running", phase: "Waiting for photo selection…" };
       }
       const pendingCodex = st.codex;
@@ -210,8 +210,14 @@
       });
     }
 
+    // The Cancel button: also retires a Codex press still waiting on its
+    // highlight's lookup. Internal restarts (photo edits) use stopCodex.
     function cancelCodex(st) {
-      st.codexCancels = (st.codexCancels || 0) + 1; // also retires a press waiting on its highlight's lookup
+      st.codexCancels = (st.codexCancels || 0) + 1;
+      stopCodex(st);
+    }
+
+    function stopCodex(st) {
       const port = st.codex.port;
       st.codex = idle();
       if (port) {
@@ -238,6 +244,13 @@
       else if (st.vision.status === "done" || st.vision.status === "error") runVision(st);
     }
 
+    // Counts the times the post's place was replaced by hand or by a highlight
+    // (a failed lookup replaces nothing), so a slow save can tell it lost the card.
+    function placeChanged(st) {
+      st.placeVersion = (st.placeVersion || 0) + 1;
+      return st.placeVersion;
+    }
+
     // A place set or cleared by hand wins over a highlight still being looked up.
     function dropLookup(st) {
       st.lookupToken = (st.lookupToken || 0) + 1;
@@ -247,7 +260,7 @@
 
     async function setPlace(st, place, opts) {
       dropLookup(st);
-      const token = st.lookupToken;
+      const version = placeChanged(st);
       st.place = place;
       st.placeCleared = false;
       if (opts && opts.group && st.info.groupId) {
@@ -257,7 +270,7 @@
         prefs.groupPlaces = groupPlaces;
         await browser.storage.local.set({ groupPlaces });
         // A highlight or another place set while saving owns the card now.
-        if (st.lookupToken === token) st.place = Object.assign({}, place, { source: "group" });
+        if (st.placeVersion === version) st.place = Object.assign({}, place, { source: "group" });
         followGroup(st.info.groupId, st);
       }
       if (opts && opts.save && !prefs.savedPlaces.some((p) => p.label === place.label)) {
@@ -272,6 +285,7 @@
 
     function clearPlace(st) {
       dropLookup(st);
+      placeChanged(st);
       st.place = null;
       st.placeCleared = true;
       refresh(st, "meta");
@@ -421,6 +435,7 @@
       st.placeLookup = null;
       st.placeAlternatives = others.length ? others.map((x) => ({ label: x.label, lat: x.lat, lng: x.lng, source: "highlight", query: text })) : null;
       const before = askedFor(st);
+      placeChanged(st);
       st.place = Object.assign(place, { source: "highlight", query: text });
       st.placeCleared = false;
       refresh(st, "meta");
@@ -443,7 +458,7 @@
       // Codex is running or done with another place (another press got there
       // during the lookup): this press asked for the highlighted one, so run again.
       if (tool === "codex" && (looked === "changed" || looked === "same") && t.askedPlace !== undefined && t.askedPlace !== placeKey(st.place)) {
-        cancelCodex(st);
+        stopCodex(st);
         runCodex(st);
         return;
       }

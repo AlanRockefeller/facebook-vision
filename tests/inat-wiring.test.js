@@ -337,7 +337,9 @@ test("keys before loading: a new highlight retires the press made with another o
     press("C", { shiftKey: true });
     await sleep(500);
     assert.deepEqual(sent.filter((m) => m.type === "geocode").map((m) => m.q), ["Fort Bragg"]);
-    assert.equal(sent.filter((m) => m.type === "vision").length, 0, "the Mendocino press was retired");
+    const visions = sent.filter((m) => m.type === "vision");
+    assert.ok(visions.length >= 1, "the plain v press still runs Vision");
+    assert.ok(visions.every((m) => !m.place || !/Mendocino/.test(m.place.label)), "the Mendocino press was retired");
     assert.equal(sent.filter((m) => m.type === "codexConnect").length, 1);
   } finally {
     w.close();

@@ -377,3 +377,35 @@ test("the button uses its own post element, even when the post's state points at
   await settle();
   assert.deepEqual(lookups, ["Santa Cruz"]);
 });
+
+test("removing a photo restarts Codex without retiring a highlighted press still being looked up", async () => {
+  let release;
+  const { w, core, st, highlight } = setup({ geocode: () => new Promise((r) => (release = r)) });
+  st.info.photos = ["https://scontent.fbcdn.net/a.jpg", "https://scontent.fbcdn.net/b.jpg"];
+  const starts = [];
+  w.browser.runtime.connect = () => ({
+    onMessage: { addListener() {} }, onDisconnect: { addListener() {} }, disconnect() {},
+    postMessage: (m) => { if (m.type === "start") starts.push(m.context.place); },
+  });
+  core.act.clickTool(st, "codex", null);
+  await settle();
+  highlight("text", "Santa Cruz");
+  core.act.clickTool(st, "codex", core.act.highlightedText(st));
+  core.act.editPhotos(st, 1);
+  await new Promise((r) => setTimeout(r, 1100)); // the photo timer restarts Codex on the old place
+  release({ ok: true, results: [{ label: "Santa Cruz, California", lat: 36.97, lng: -122.03 }] });
+  await settle();
+  assert.equal(starts[starts.length - 1], "Santa Cruz, California", "the highlighted press still gets its place");
+});
+
+test("a failed lookup doesn't stop a slow group save from making the post follow its group", async () => {
+  const { w, core, st, highlight } = setup({ geocode: () => ({ ok: true, results: [] }) });
+  let saved;
+  w.browser.storage.local.set = () => new Promise((r) => (saved = r));
+  const saving = core.act.setPlace(st, { label: "Marin", lat: 38, lng: -122.6, source: "typed" }, { group: true });
+  highlight("text", "Santa Cruz");
+  await core.act.clickTool(st, "codex", core.act.highlightedText(st));
+  saved();
+  await saving;
+  assert.equal(st.place.source, "group");
+});
