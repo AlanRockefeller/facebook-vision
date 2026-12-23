@@ -324,3 +324,13 @@ test("T: an editor closed while the observation loads: nothing is written elsewh
   assert.equal(await pressT(root), "The text box was closed. Press T again.");
   assert.equal(panel.querySelector(".cbox").value, "");
 });
+
+test("T: editing a comment with no standing ID of yours says so, unless the editor closed meanwhile", async () => {
+  const noId = () => { const o = observation(); o.identifications = o.identifications.filter((i) => i.user.id !== 9); return o; };
+  const { doc } = setup({ onFresh: async (d, n) => { if (n === 2) d.querySelector(".edit-comment-id").remove(); return noId(); } });
+  const root = await openCard(doc);
+  const box = openEditor(doc);
+  assert.equal(await pressT(root), "You have no standing ID here to compare with. Add one first.");
+  assert.equal(box.value, "");
+  assert.equal(await pressT(root), "The text box was closed. Press T again.");
+});

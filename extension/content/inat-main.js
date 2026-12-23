@@ -180,14 +180,14 @@
     }
     if (!r || !r.ok) return `Couldn't load the observation (${(r && r.error) || "no answer"}).`;
     if (!(cur = shownNow())) return "This isn't the observation shown.";
+    if (editing && !Inat.editBoxes(cur.modal || document).includes(editing)) return "The text box was closed. Press T again.";
     const target = proposing || Inat.lastTaxonOf(r.info.activity, me);
-    if (!target) return "Choose a name in the ID form first.";
+    if (!target) return editing ? "You have no standing ID here to compare with. Add one first." : "Choose a name in the ID form first.";
     // Named in the note, so an ID saved too recently to be in the API (and so an
     // older name used instead) shows before you post.
     const logins = Inat.mentionTargets(r.info.activity, me, target.id);
     if (!logins.length) return `Everyone has said ${target.name}.`;
     const scope = cur.modal || document;
-    if (editing && !Inat.editBoxes(scope).includes(editing)) return "The text box was closed. Press T again.";
     let box = editing || Inat.commentBox(scope);
     if (!box && Inat.openCommentBox(scope)) {
       for (let i = 0; i < 10 && !box; i++) {
