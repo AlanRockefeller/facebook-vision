@@ -261,3 +261,66 @@ test("T: changing the chosen name while the observation loads writes nothing", a
   assert.equal(await pressT(root), "The chosen name changed. Press T again.");
   assert.equal(panel.querySelector(".idbox").value, "");
 });
+
+// iNaturalist's form for editing an ID or comment already posted.
+function openEditor(doc, text = "") {
+  const d = doc.createElement("div");
+  d.className = "form-group edit-comment-id";
+  d.innerHTML = '<div class="TextEditor"><textarea class="form-control"></textarea></div>';
+  doc.querySelector(".ObservationModal .right-col").append(d);
+  const box = d.querySelector("textarea");
+  box.value = text;
+  return box;
+}
+
+test("T: while you edit a posted ID or comment, the mentions go there, not in the comment box", async () => {
+  const { doc, panel } = setup();
+  const root = await openCard(doc);
+  const cbox = panel.querySelector(".cbox");
+  cbox.focus(); // used before the editor was opened
+  const box = openEditor(doc, "Not Xylaria.");
+  assert.equal(await pressT(root), "Tagged 4 who haven't said Russula cremoricolor.");
+  assert.equal(box.value, "Not Xylaria. @sample_observer @coarse @commenter @changed ");
+  assert.equal(cbox.value, "");
+  // Editor closed: back to the comment box.
+  box.closest(".edit-comment-id").remove();
+  await pressT(root);
+  assert.match(cbox.value, /^@sample_observer /);
+});
+
+test("T: with several boxes open, the one you were last in gets the mentions", async () => {
+  const { doc, panel } = setup();
+  const root = await openCard(doc);
+  const a = openEditor(doc), b = openEditor(doc);
+  a.focus();
+  root.querySelector("button.tag").focus(); // as a real click does
+  await pressT(root);
+  assert.match(a.value, /^@sample_observer /);
+  assert.equal(b.value, "");
+  panel.querySelector(".cbox").focus();
+  await pressT(root);
+  assert.match(panel.querySelector(".cbox").value, /^@sample_observer /);
+  assert.equal(b.value, "");
+});
+
+test("T: editing a posted ID ignores a name chosen in the form for a new one", async () => {
+  const { doc, panel } = setup({ forms: "id" });
+  panel.querySelector("[name=taxon_name]").value = "Russula other";
+  panel.querySelector("[name=taxon_id]").value = "400";
+  const root = await openCard(doc);
+  const box = openEditor(doc);
+  box.focus();
+  assert.equal(await pressT(root), "Tagged 4 who haven't said Russula cremoricolor.");
+  assert.match(box.value, /^@sample_observer /);
+  panel.querySelector("[name=taxon_name]").focus(); // now in the ID form
+  assert.equal(await pressT(root), "Tagged 5 who haven't said Russula other.");
+  assert.match(panel.querySelector(".idbox").value, /^@agrees /);
+});
+
+test("T: an editor closed while the observation loads: nothing is written elsewhere", async () => {
+  const { doc, panel } = setup({ onFresh: async (d) => { d.querySelector(".edit-comment-id").remove(); } });
+  const root = await openCard(doc);
+  openEditor(doc);
+  assert.equal(await pressT(root), "The text box was closed. Press T again.");
+  assert.equal(panel.querySelector(".cbox").value, "");
+});

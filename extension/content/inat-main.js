@@ -144,11 +144,17 @@
 
   // ------------------------------------------------------------ tagging
 
-  // The card's T: @mention, in the open comment box, everyone who commented on or
+  // The card's T: @mention, in the text box you're writing in, everyone who commented on or
   // identified the observation, except you and anyone whose standing ID is already
   // your name or finer. Your name is the taxon chosen in the ID form, or, when none
   // is chosen, your latest ID. Only adds text; you post it yourself.
   let tagPress = 0; // only the latest press of T may write
+  let lastFocus = null; // the text box you were last in (Inat.boxFocus)
+
+  document.addEventListener("focusin", (e) => {
+    const cur = Inat.currentObservation(document, location);
+    lastFocus = (cur && Inat.boxFocus(cur.modal || document, e.target)) || lastFocus;
+  }, true);
 
   async function tag(st) {
     const press = ++tagPress;
@@ -160,7 +166,11 @@
     if (!cur) return "This isn't the observation shown.";
     const me = Inat.currentUser(document);
     if (!me) return "Sign in to iNaturalist first.";
-    const proposing = Inat.proposedTaxon(cur.modal || document);
+    // Editing an ID or comment you've posted: the mentions go there, and a name
+    // chosen in the form for a new ID isn't what that text is about.
+    const active = Inat.activeBox(cur.modal || document, lastFocus);
+    const editing = Inat.editBoxes(cur.modal || document).includes(active) ? active : null;
+    const proposing = editing ? null : Inat.proposedTaxon(cur.modal || document);
     let r;
     try {
       // Fresh, so an ID or comment added a moment ago counts.
@@ -177,7 +187,8 @@
     const logins = Inat.mentionTargets(r.info.activity, me, target.id);
     if (!logins.length) return `Everyone has said ${target.name}.`;
     const scope = cur.modal || document;
-    let box = Inat.commentBox(scope);
+    if (editing && !Inat.editBoxes(scope).includes(editing)) return "The text box was closed. Press T again.";
+    let box = editing || Inat.commentBox(scope);
     if (!box && Inat.openCommentBox(scope)) {
       for (let i = 0; i < 10 && !box; i++) {
         await new Promise((res) => setTimeout(res, 100));
@@ -190,7 +201,7 @@
     // observation's names into another's draft.
     if (!shownNow() || !box.isConnected || !scope.contains(box)) return "This isn't the observation shown.";
     // The mentions and the note must be about the name chosen when T was pressed.
-    const nowPicked = Inat.proposedTaxon(scope);
+    const nowPicked = editing ? null : Inat.proposedTaxon(scope);
     if (((proposing && proposing.id) || null) !== ((nowPicked && nowPicked.id) || null)) return "The chosen name changed. Press T again.";
     // A later press read the observation again; its answer wins, even if this one finished last.
     if (press !== tagPress) return null;
