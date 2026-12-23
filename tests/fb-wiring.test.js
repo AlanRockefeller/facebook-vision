@@ -40,6 +40,7 @@ test("Vision keeps date and photo edits across post re-reads and batches removal
 
     const card = w.document.querySelector("fbv-card");
     assert.equal(card.shadowRoot, null, "page scripts cannot access selection controls");
+    assert.equal(cardRoot(card).querySelector("button.tag").style.display, "none", "the T is iNaturalist's only");
     const input = cardRoot(card).querySelector('input[type="date"]');
     input.value = "";
     input.dispatchEvent(new w.Event("change"));

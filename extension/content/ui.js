@@ -27,6 +27,10 @@
           display: flex; align-items: center; gap: 8px; z-index: 1; }
   .head .title { font-weight: 700; flex: 1; color: var(--brown); }
   .x { all: unset; cursor: pointer; font-size: 18px; padding: 0 6px; color: var(--muted); }
+  /* iNaturalist's T (tag people): a letter, not a button. */
+  .tag { all: unset; cursor: pointer; font-size: 12px; font-weight: 700; color: var(--muted); opacity: .55; padding: 0 2px; }
+  .tag:focus-visible { outline: 1px dotted var(--muted); }
+  .tagnote { font-size: 12px; color: var(--muted); }
   .sec { padding: 8px 10px; border-bottom: 1px solid var(--rule); }
   .sec h3 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted);
             display: flex; align-items: center; gap: 6px; }
@@ -143,7 +147,7 @@
     const bar = {
       host,
       update() {
-        v.textContent = "🍄 " + toolLabel("Vision", st.vision);
+        v.textContent = toolLabel("Vision", st.vision);
         v.className = st.vision.status;
         c.textContent = toolLabel("Codex", st.codex);
         c.className = st.codex.status;
@@ -176,9 +180,12 @@
       this.dateSec = h("div", {});
       this.visionSec = h("div", { class: "sec" });
       this.codexSec = h("div", { class: "sec" });
-      this.title = h("span", { class: "title" }, /inaturalist/.test(location.hostname) ? "🍄 Vision" : "Facebook Vision");
+      this.title = h("span", { class: "title" }, /inaturalist/.test(location.hostname) ? "Vision" : "Facebook Vision");
+      this.tagBtn = h("button", { class: "tag", onclick: () => this.tag(), title: "Tag everyone who hasn't proposed your name",
+        "aria-label": "Tag everyone who hasn't proposed your name" }, "T");
+      this.tagNote = h("span", { class: "tagnote" });
       this.box.append(
-        h("div", { class: "head" }, this.title,
+        h("div", { class: "head" }, this.tagBtn, this.title, this.tagNote,
           h("button", { class: "b", onclick: () => act.openOptions(), title: "Settings" }, "⚙"),
           h("button", { class: "x", onclick: () => { if (act.closed) act.closed(this.st); this.hide(); }, title: "Close" }, "×")),
         h("div", { class: "sec" }, this.metaSec, this.placeSec, this.dateSec), this.visionSec, this.codexSec);
@@ -190,8 +197,28 @@
       const parent = (this.act.cardParent && this.act.cardParent()) || document.body;
       if (this.host.parentNode !== parent) parent.append(this.host);
       this.box.classList.toggle("inmodal", parent !== document.body);
+      this.tagBtn.style.display = this.act.tag && st.info.site === "inat" ? "" : "none";
+      if (this.tagSt !== st) this.tagNote.textContent = "";
       syncTheme(this.host.ownerDocument);
       this.render();
+    }
+
+    // The T: add @mentions to iNaturalist's comment box; say briefly what happened.
+    async tag() {
+      const st = this.st;
+      if (!st || !this.act.tag) return;
+      this.tagSt = st;
+      clearTimeout(this.tagTimer);
+      this.tagNote.textContent = "…";
+      let note;
+      try {
+        note = await this.act.tag(st);
+      } catch (e) {
+        note = (e && e.message) || String(e);
+      }
+      if (this.st !== st || this.tagSt !== st) return;
+      this.tagNote.textContent = note;
+      this.tagTimer = setTimeout(() => { this.tagNote.textContent = ""; }, 6000);
     }
 
     hide() {

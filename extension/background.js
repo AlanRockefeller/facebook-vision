@@ -169,12 +169,12 @@ async function geocode(q) {
 const inatCache = new Map();
 const INAT_TTL = 10 * 60e3;
 
-async function inatObservation(id) {
+async function inatObservation(id, fresh) {
   if (!/^\d+$/.test(String(id))) return { ok: false, error: "Bad observation id." };
   const hit = inatCache.get(id);
-  if (hit && Date.now() - hit.at < INAT_TTL) return { ok: true, info: hit.info };
+  if (!fresh && hit && Date.now() - hit.at < INAT_TTL) return { ok: true, info: hit.info };
   // No cookies: only what the public sees (obscured places stay obscured).
-  const r = await fetch(`https://api.inaturalist.org/v1/observations/${id}`, { credentials: "omit", headers: { Accept: "application/json" } });
+  const r = await fetch(`https://api.inaturalist.org/v1/observations/${id}`, { credentials: "omit", cache: fresh ? "no-store" : "default", headers: { Accept: "application/json" } });
   if (!r.ok) return { ok: false, error: `iNaturalist API: HTTP ${r.status}` };
   const obs = ((await r.json()).results || [])[0];
   if (!obs) return { ok: false, error: "iNaturalist has no such observation (or it's private)." };
@@ -267,7 +267,7 @@ function handleMessage(msg) {
     case "vision":
       return identifyVision(msg).catch((e) => ({ ok: false, error: e.message || String(e) }));
     case "inatObservation":
-      return inatObservation(String(msg.id)).catch((e) => ({ ok: false, error: e.message || String(e) }));
+      return inatObservation(String(msg.id), !!msg.fresh).catch((e) => ({ ok: false, error: e.message || String(e) }));
     case "geocode":
       return geocode(msg.q).catch((e) => ({ ok: false, error: e.message || String(e) }));
     case "usage":

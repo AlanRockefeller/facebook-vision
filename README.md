@@ -1,6 +1,6 @@
 # Facebook Vision
 
-A Firefox and Chromium extension that puts a **[🍄 Vision | Codex]** button on every Facebook post with photos.
+A Firefox and Chromium extension that puts a **[Vision | Codex]** button on every Facebook post with photos.
 
 - **Vision** sends the post's photos to [MycoMap Vision](https://vision.mycomap.org) and shows its answer in a few seconds.
 - **Codex** runs the local `codex` CLI on your ChatGPT login. It reads the photos, the post text, the group name and the visible comments, and takes about 20–60 s.
@@ -77,6 +77,11 @@ The read-only sandbox alone isn't enough: it still lets commands read any file o
   - Clear the place on the card to send photos only.
   - `client_ref` is `inat:<id>`.
 - **Codex** gets a reviewer's prompt and the `original` photos (≤2048 px, re-encoded to ≤1600 px). It gets the current IDs, and is told they may be wrong. Its suggested text is an iNaturalist comment (**Copy comment**). "Use for Vision" on its place guess is hidden while the observation's own coordinates are in use.
+- **Tagging (the card's T):** the small grey **T** in the card's top-left corner is a button. It adds `@username` mentions to iNaturalist's open text box for everyone who has commented on or identified the observation, except:
+  - you;
+  - anyone whose standing ID is already your name, or something finer (a species under your genus, a variety under your species).
+
+  Your name is the taxon chosen in the ID form, if there is one; otherwise it's your latest standing ID on the observation. The mentions go in the ID's remark when the ID form is open, otherwise in the comment box (Identify's is opened if needed), after what you've typed and without repeating anyone already mentioned. Nothing is posted: you read it and press Save yourself. The IDs and comments are read fresh from the API when you press it, but an ID saved a second or two earlier may not be there yet. The note beside the T names the taxon it compared against and how many it tagged (or why nobody was), so check that name before you post.
 - **The card in Identify** is mounted inside the modal, because the modal takes focus back from anything outside it.
   - It sits in the right column, clear of the next/close buttons and the ID form.
   - Typing in it doesn't reach Identify's keyboard shortcuts.
