@@ -208,6 +208,7 @@
       const st = this.st;
       if (!st || !this.act.tag) return;
       this.tagSt = st;
+      const press = (this.tagPress = (this.tagPress || 0) + 1);
       clearTimeout(this.tagTimer);
       this.tagNote.textContent = "…";
       let note;
@@ -216,7 +217,8 @@
       } catch (e) {
         note = (e && e.message) || String(e);
       }
-      if (this.st !== st || this.tagSt !== st) return;
+      // Superseded by a later press (null from the page, or a newer press here).
+      if (this.st !== st || this.tagSt !== st || press !== this.tagPress || note == null) return;
       this.tagNote.textContent = note;
       this.tagTimer = setTimeout(() => { this.tagNote.textContent = ""; }, 6000);
     }

@@ -149,13 +149,15 @@ function setup({ signedIn = true, forms = "comment", onFresh, onComment } = {}) 
   });
   doc.querySelector(".ObservationModal").append(panel);
   const sent = [];
+  let freshCount = 0;
   w.browser = {
     storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener() {} } },
     runtime: {
       sendMessage: async (m) => {
         sent.push(m);
-        if (m.type === "inatObservation" && m.fresh && onFresh) await onFresh(doc);
-        if (m.type === "inatObservation") return { ok: true, info: Inat.observationInfo(Object.assign(observation(), { id: Number(m.id) })) };
+        let o = null;
+        if (m.type === "inatObservation" && m.fresh && onFresh) o = await onFresh(doc, ++freshCount);
+        if (m.type === "inatObservation") return { ok: true, info: Inat.observationInfo(Object.assign(o || observation(), { id: Number(m.id) })) };
         if (m.type === "vision") return { ok: false, error: "fake vision" };
         return undefined;
       },
@@ -225,7 +227,27 @@ test("T: moving to the next observation while the comment box opens writes nothi
   const root = await openCard(doc);
   root.querySelector("button.tag").click();
   await sleep(400);
+  assert.equal(root.querySelector(".tagnote").textContent, "This isn't the observation shown.");
   assert.equal(panel.querySelector(".cbox").value, "");
+});
+
+test("T: pressed twice, the later press's reading wins even if the earlier one finishes last", async () => {
+  const { doc, panel } = setup({
+    onFresh: async (d, n) => {
+      if (n === 1) { await sleep(300); return null; } // the older reading: coarse still on Russula
+      const o = observation(); // by now coarse agrees
+      o.identifications.push(ident(user(4, "coarse"), CREMO, "2026-11-30T10:00:00Z"));
+      o.identifications = o.identifications.map((i) => (i.user.id === 4 && i.taxon.id === 100 ? Object.assign({}, i, { current: false }) : i));
+      return o;
+    },
+  });
+  const root = await openCard(doc);
+  root.querySelector("button.tag").click();
+  await sleep(20);
+  root.querySelector("button.tag").click();
+  await sleep(600);
+  assert.equal(panel.querySelector(".cbox").value, "@sample_observer @commenter @changed ");
+  assert.equal(root.querySelector(".tagnote").textContent, "Tagged 3 who haven't said Russula cremoricolor.");
 });
 
 test("T: changing the chosen name while the observation loads writes nothing", async () => {

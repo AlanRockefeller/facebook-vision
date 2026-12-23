@@ -148,7 +148,10 @@
   // identified the observation, except you and anyone whose standing ID is already
   // your name or finer. Your name is the taxon chosen in the ID form, or, when none
   // is chosen, your latest ID. Only adds text; you post it yourself.
+  let tagPress = 0; // only the latest press of T may write
+
   async function tag(st) {
+    const press = ++tagPress;
     const shownNow = () => {
       const cur = Inat.currentObservation(document, location);
       return cur && `inat:${cur.id}` === st.id ? cur : null;
@@ -189,6 +192,8 @@
     // The mentions and the note must be about the name chosen when T was pressed.
     const nowPicked = Inat.proposedTaxon(scope);
     if (((proposing && proposing.id) || null) !== ((nowPicked && nowPicked.id) || null)) return "The chosen name changed. Press T again.";
+    // A later press read the observation again; its answer wins, even if this one finished last.
+    if (press !== tagPress) return null;
     const n = Inat.addMentions(box, logins);
     return n ? `Tagged ${n} who haven't said ${target.name}.` : `Already tagged for ${target.name}.`;
   }
