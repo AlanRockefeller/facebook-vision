@@ -48,6 +48,7 @@
     // inputs only work when the card lives inside the modal.
     cardParent: () => (current && current.modal) || document.body,
     reload,
+    tag,
   });
   const { posts, act } = core;
 
@@ -139,6 +140,62 @@
       else if (cardSt) core.hideCard();
     }
     window.FBVUi.syncTheme(document);
+  }
+
+  // ------------------------------------------------------------ tagging
+
+  // The card's T: @mention, in the open comment box, everyone who commented on or
+  // identified the observation, except you and anyone whose standing ID is already
+  // your name or finer. Your name is the taxon chosen in the ID form, or, when none
+  // is chosen, your latest ID. Only adds text; you post it yourself.
+  let tagPress = 0; // only the latest press of T may write
+
+  async function tag(st) {
+    const press = ++tagPress;
+    const shownNow = () => {
+      const cur = Inat.currentObservation(document, location);
+      return cur && `inat:${cur.id}` === st.id ? cur : null;
+    };
+    let cur = shownNow();
+    if (!cur) return "This isn't the observation shown.";
+    const me = Inat.currentUser(document);
+    if (!me) return "Sign in to iNaturalist first.";
+    const proposing = Inat.proposedTaxon(cur.modal || document);
+    let r;
+    try {
+      // Fresh, so an ID or comment added a moment ago counts.
+      r = await browser.runtime.sendMessage({ type: "inatObservation", id: st.info.obsId, fresh: true });
+    } catch (e) {
+      r = { ok: false, error: e.message || String(e) };
+    }
+    if (!r || !r.ok) return `Couldn't load the observation (${(r && r.error) || "no answer"}).`;
+    if (!(cur = shownNow())) return "This isn't the observation shown.";
+    const target = proposing || Inat.lastTaxonOf(r.info.activity, me);
+    if (!target) return "Choose a name in the ID form first.";
+    // Named in the note, so an ID saved too recently to be in the API (and so an
+    // older name used instead) shows before you post.
+    const logins = Inat.mentionTargets(r.info.activity, me, target.id);
+    if (!logins.length) return `Everyone has said ${target.name}.`;
+    const scope = cur.modal || document;
+    let box = Inat.commentBox(scope);
+    if (!box && Inat.openCommentBox(scope)) {
+      for (let i = 0; i < 10 && !box; i++) {
+        await new Promise((res) => setTimeout(res, 100));
+        if (!shownNow()) return "This isn't the observation shown.";
+        box = Inat.commentBox(scope);
+      }
+    }
+    if (!box) return "Open the comment box first.";
+    // Identify reuses its modal for the next observation: don't write one
+    // observation's names into another's draft.
+    if (!shownNow() || !box.isConnected || !scope.contains(box)) return "This isn't the observation shown.";
+    // The mentions and the note must be about the name chosen when T was pressed.
+    const nowPicked = Inat.proposedTaxon(scope);
+    if (((proposing && proposing.id) || null) !== ((nowPicked && nowPicked.id) || null)) return "The chosen name changed. Press T again.";
+    // A later press read the observation again; its answer wins, even if this one finished last.
+    if (press !== tagPress) return null;
+    const n = Inat.addMentions(box, logins);
+    return n ? `Tagged ${n} who haven't said ${target.name}.` : `Already tagged for ${target.name}.`;
   }
 
   const hasRun = (st) => st.vision.status !== "idle" || st.codex.status !== "idle";

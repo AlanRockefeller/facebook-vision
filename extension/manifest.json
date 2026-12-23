@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Facebook Vision",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Identify mushroom photos in Facebook posts and iNaturalist observations with MycoMap Vision or your local Codex CLI.",
   "permissions": [
     "storage",

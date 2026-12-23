@@ -37,6 +37,90 @@
     return null;
   }
 
+  // ------------------------------------------------------------ tagging (the card's T)
+
+  // The signed-in user, from the CURRENT_USER that iNaturalist writes into the page.
+  function currentUser(doc) {
+    for (const s of doc.querySelectorAll("script:not([src])")) {
+      const m = /CURRENT_USER\s*=\s*\{\s*id:\s*(\d+),\s*login:\s*'([\w-]+)'/.exec(s.textContent);
+      if (m) return { id: Number(m[1]), login: m[2] };
+    }
+    return null;
+  }
+
+  // The ID form showing for this observation: Identify's (React keeps it, collapsed,
+  // while hidden) or the ID tab on an observation's own page.
+  function idForm(scope) {
+    return scope.querySelector(".IdentificationForm:not(.collapse)") ||
+      scope.querySelector(".comment_id_panel .tab-pane.active.id_tab");
+  }
+
+  // The taxon chosen in that form but not yet saved, { id, name }, or null. iNat's
+  // picker keeps the hidden taxon_id, and puts the chosen name back when you leave
+  // the field, so the two agree once you've clicked away.
+  function proposedTaxon(scope) {
+    const f = idForm(scope);
+    if (!f) return null;
+    const id = f.querySelector("input[name='taxon_id']");
+    const name = f.querySelector("input[name='taxon_name']");
+    return id && /^\d+$/.test(id.value) && name && name.value.trim() ? { id: Number(id.value), name: clip(name.value, 60) } : null;
+  }
+
+  // The text box that is open: the ID's remark, else the comment box.
+  function commentBox(scope) {
+    const f = idForm(scope) || scope.querySelector(".CommentForm:not(.collapse)") ||
+      scope.querySelector(".comment_id_panel .tab-pane.active");
+    return (f && f.querySelector("textarea")) || null;
+  }
+
+  // Identify's Comment button, which opens its comment box.
+  function openCommentBox(scope) {
+    const b = scope.querySelector(".comment-btn");
+    if (b) b.click();
+    return !!b;
+  }
+
+  const isMe = (me, p) => p.userId === me.id || p.login.toLowerCase() === me.login.toLowerCase();
+
+  // The taxon of the user's latest ID that still stands, { id, name }, or null. A
+  // withdrawn ID isn't a name they're proposing.
+  function lastTaxonOf(activity, me) {
+    const last = activity.ids.filter((i) => i.current && isMe(me, i)).sort((a, b) => a.at - b.at).pop();
+    return last ? { id: last.taxonId, name: last.taxonName } : null;
+  }
+
+  // Everyone who commented or added an ID, in order of their first word, except
+  // the user and anyone whose standing ID is the target taxon or finer.
+  function mentionTargets(activity, me, target) {
+    const agree = new Set(activity.ids
+      .filter((i) => i.current && (i.taxonId === target || i.ancestorIds.includes(target)))
+      .map((i) => i.userId));
+    const seen = new Set();
+    const out = [];
+    for (const p of [...activity.ids, ...activity.comments].sort((a, b) => a.at - b.at)) {
+      if (seen.has(p.userId) || agree.has(p.userId) || isMe(me, p)) continue;
+      seen.add(p.userId);
+      out.push(p.login);
+    }
+    return out;
+  }
+
+  // Add @mentions for the logins not already in the box, at its end. React keeps
+  // the text in its state, so set it the way typing does. Returns how many it added.
+  function addMentions(box, logins) {
+    const have = new Set([...box.value.matchAll(/@([\w-]+)/g)].map((m) => m[1].toLowerCase()));
+    const add = logins.filter((l) => !have.has(l.toLowerCase()));
+    if (!add.length) return 0;
+    const v = box.value;
+    const next = v + (v && !/\s$/.test(v) ? " " : "") + add.map((l) => "@" + l).join(" ") + " ";
+    const W = box.ownerDocument.defaultView;
+    Object.getOwnPropertyDescriptor(W.HTMLTextAreaElement.prototype, "value").set.call(box, next);
+    box.dispatchEvent(new W.Event("input", { bubbles: true }));
+    box.focus();
+    box.setSelectionRange(next.length, next.length);
+    return add.length;
+  }
+
   // ------------------------------------------------------------ API (background)
 
   // square.jpg (75 px) -> large.jpg (1024) or original.jpg (≤2048).
@@ -80,6 +164,25 @@
   // as the placeholder for a photo removed for copyright, is skipped.
   const PHOTO_HOSTS = /^https:\/\/(inaturalist-open-data\.s3\.amazonaws\.com|static\.inaturalist\.org)\/photos\//;
 
+  // Who added IDs and comments, for tagging. Hidden ones and spam don't count.
+  function activityOf(obs) {
+    const ok = (x) => x && x.user && x.user.login && x.user.id != null && !x.hidden && !x.spam;
+    // Times as numbers: the API's strings can carry different UTC offsets.
+    const person = (x) => {
+      const t = Date.parse(String(x.created_at || ""));
+      return { userId: x.user.id, login: x.user.login, at: Number.isFinite(t) ? t : 0 };
+    };
+    return {
+      ids: (obs.identifications || []).filter((i) => ok(i) && i.taxon).map((i) => Object.assign(person(i), {
+        taxonId: i.taxon.id,
+        taxonName: clip(i.taxon.name, 60),
+        ancestorIds: Array.isArray(i.taxon.ancestor_ids) ? i.taxon.ancestor_ids : [],
+        current: i.current !== false,
+      })),
+      comments: (obs.comments || []).filter(ok).map(person),
+    };
+  }
+
   // The API's observation -> the shape core.js keeps per post.
   function observationInfo(obs) {
     const photos = (obs.photos || []).filter((p) => p && PHOTO_HOSTS.test(p.url || "") && !p.hidden);
@@ -119,6 +222,7 @@
       hiddenCount: 0,
       date,
       place,
+      activity: activityOf(obs),
       codexExtra: {
         source: "inaturalist",
         current_identifications: ids,
@@ -130,7 +234,10 @@
     };
   }
 
-  const api = { idFromHref, currentObservation, photoUrl, observationInfo, placeOf };
+  const api = {
+    idFromHref, currentObservation, photoUrl, observationInfo, placeOf,
+    currentUser, proposedTaxon, commentBox, openCommentBox, lastTaxonOf, mentionTargets, addMentions,
+  };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.FBVInat = api;
 })(typeof window !== "undefined" ? window : globalThis);

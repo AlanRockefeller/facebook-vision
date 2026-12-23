@@ -6,6 +6,7 @@
 
   // site.reload(st, expand): re-read the post (optional).
   // site.cardParent(): where to mount the card (optional; default document.body).
+  // site.tag(st): the card's T (optional; iNaturalist): a short note on what it did.
   function makeCore(site) {
     site = site || {};
     const posts = new Map(); // postId -> state
@@ -493,6 +494,7 @@
       // there until its button is pressed again.
       closed: (st) => { if (st) st.dismissed = true; },
       cardParent: () => (site.cardParent && site.cardParent()) || document.body,
+      tag: site.tag || null,
     };
 
     function showCard(st) {
