@@ -174,12 +174,15 @@ async function inatObservation(id, fresh) {
   const hit = inatCache.get(id);
   if (!fresh && hit && Date.now() - hit.at < INAT_TTL) return { ok: true, info: hit.info };
   // No cookies: only what the public sees (obscured places stay obscured).
+  const startedAt = Date.now();
   const r = await fetch(`https://api.inaturalist.org/v1/observations/${id}`, { credentials: "omit", cache: fresh ? "no-store" : "default", headers: { Accept: "application/json" } });
   if (!r.ok) return { ok: false, error: `iNaturalist API: HTTP ${r.status}` };
   const obs = ((await r.json()).results || [])[0];
   if (!obs) return { ok: false, error: "iNaturalist has no such observation (or it's private)." };
   const info = FBVInat.observationInfo(obs);
-  inatCache.set(id, { at: Date.now(), info });
+  // A fresh read can finish before an older ordinary one: keep the newer copy.
+  const had = inatCache.get(id);
+  if (!had || had.at <= startedAt) inatCache.set(id, { at: startedAt, info });
   while (inatCache.size > 200) inatCache.delete(inatCache.keys().next().value);
   return { ok: true, info };
 }

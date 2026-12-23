@@ -61,6 +61,20 @@ test("your latest standing ID counts, not a withdrawn later one; you are matched
   assert.equal(Inat.lastTaxonOf(a, ME).id, 200);
   assert.equal(Inat.lastTaxonOf(a, { id: 12345, login: "ALAN" }).id, 200);
   assert.equal(Inat.lastTaxonOf(a, { id: 77, login: "nobody" }), null);
+  // Only withdrawn IDs: no name of yours.
+  const w = observation();
+  w.identifications = w.identifications.map((i) => (i.user.id === 9 ? Object.assign({}, i, { current: false }) : i));
+  assert.equal(Inat.lastTaxonOf(Inat.observationInfo(w).activity, ME), null);
+});
+
+test("activity is ordered by time, whatever UTC offset the API wrote", () => {
+  const o = observation();
+  o.identifications = [];
+  o.comments = [
+    { user: user(11, "later"), body: "a", created_at: "2024-11-03T01:10:00-08:00" }, // 09:10Z
+    { user: user(12, "earlier"), body: "b", created_at: "2024-11-03T01:50:00-07:00" }, // 08:50Z
+  ];
+  assert.deepEqual(Inat.mentionTargets(Inat.observationInfo(o).activity, ME, 200), ["earlier", "later"]);
 });
 
 function page(html) {
@@ -113,7 +127,7 @@ test("mentions go at the end of what's typed, once each, as typing would", () =>
 const windows = [];
 test.after(() => { for (const w of windows) w.close(); });
 
-function setup({ signedIn = true, forms = "comment" } = {}) {
+function setup({ signedIn = true, forms = "comment", onFresh, onComment } = {}) {
   const html = fs.readFileSync(path.join(__dirname, "data/inat-identify.html"), "utf8");
   const dom = new JSDOM(html, { url: "https://www.inaturalist.org/observations/identify", runScripts: "outside-only" });
   const w = dom.window;
@@ -131,6 +145,7 @@ function setup({ signedIn = true, forms = "comment" } = {}) {
   panel.querySelector(".comment-btn").addEventListener("click", () => {
     panel.querySelector(".IdentificationForm").classList.add("collapse");
     setTimeout(() => panel.querySelector(".CommentForm").classList.remove("collapse"), 50);
+    if (onComment) onComment(doc);
   });
   doc.querySelector(".ObservationModal").append(panel);
   const sent = [];
@@ -139,6 +154,7 @@ function setup({ signedIn = true, forms = "comment" } = {}) {
     runtime: {
       sendMessage: async (m) => {
         sent.push(m);
+        if (m.type === "inatObservation" && m.fresh && onFresh) await onFresh(doc);
         if (m.type === "inatObservation") return { ok: true, info: Inat.observationInfo(Object.assign(observation(), { id: Number(m.id) })) };
         if (m.type === "vision") return { ok: false, error: "fake vision" };
         return undefined;
@@ -200,4 +216,26 @@ test("T: signed out, nothing is added", async () => {
   const root = await openCard(doc);
   assert.equal(await pressT(root), "Sign in to iNaturalist first.");
   assert.equal(panel.querySelector(".cbox").value, "");
+});
+
+const goTo = (doc, id) => { for (const a of doc.querySelectorAll('.ObservationModal a[href^="/observations/"]')) a.setAttribute("href", `/observations/${id}`); };
+
+test("T: moving to the next observation while the comment box opens writes nothing", async () => {
+  const { doc, panel } = setup({ forms: "none", onComment: (d) => goTo(d, "7654321") });
+  const root = await openCard(doc);
+  root.querySelector("button.tag").click();
+  await sleep(400);
+  assert.equal(panel.querySelector(".cbox").value, "");
+});
+
+test("T: changing the chosen name while the observation loads writes nothing", async () => {
+  const { doc, panel } = setup({
+    forms: "id",
+    onFresh: async (d) => { d.querySelector("[name=taxon_id]").value = "200"; d.querySelector("[name=taxon_name]").value = "Russula cremoricolor"; },
+  });
+  panel.querySelector("[name=taxon_name]").value = "Russula other";
+  panel.querySelector("[name=taxon_id]").value = "400";
+  const root = await openCard(doc);
+  assert.equal(await pressT(root), "The chosen name changed. Press T again.");
+  assert.equal(panel.querySelector(".idbox").value, "");
 });

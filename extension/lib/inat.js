@@ -82,12 +82,10 @@
 
   const isMe = (me, p) => p.userId === me.id || p.login.toLowerCase() === me.login.toLowerCase();
 
-  // The taxon of the user's latest ID that still stands (or, failing that, their
-  // latest), { id, name }, or null.
+  // The taxon of the user's latest ID that still stands, { id, name }, or null. A
+  // withdrawn ID isn't a name they're proposing.
   function lastTaxonOf(activity, me) {
-    const mine = activity.ids.filter((i) => isMe(me, i)).sort((a, b) => a.at.localeCompare(b.at));
-    const cur = mine.filter((i) => i.current);
-    const last = (cur.length ? cur : mine).pop();
+    const last = activity.ids.filter((i) => i.current && isMe(me, i)).sort((a, b) => a.at - b.at).pop();
     return last ? { id: last.taxonId, name: last.taxonName } : null;
   }
 
@@ -99,7 +97,7 @@
       .map((i) => i.userId));
     const seen = new Set();
     const out = [];
-    for (const p of [...activity.ids, ...activity.comments].sort((a, b) => a.at.localeCompare(b.at))) {
+    for (const p of [...activity.ids, ...activity.comments].sort((a, b) => a.at - b.at)) {
       if (seen.has(p.userId) || agree.has(p.userId) || isMe(me, p)) continue;
       seen.add(p.userId);
       out.push(p.login);
@@ -169,7 +167,11 @@
   // Who added IDs and comments, for tagging. Hidden ones and spam don't count.
   function activityOf(obs) {
     const ok = (x) => x && x.user && x.user.login && x.user.id != null && !x.hidden && !x.spam;
-    const person = (x) => ({ userId: x.user.id, login: x.user.login, at: String(x.created_at || "") });
+    // Times as numbers: the API's strings can carry different UTC offsets.
+    const person = (x) => {
+      const t = Date.parse(String(x.created_at || ""));
+      return { userId: x.user.id, login: x.user.login, at: Number.isFinite(t) ? t : 0 };
+    };
     return {
       ids: (obs.identifications || []).filter((i) => ok(i) && i.taxon).map((i) => Object.assign(person(i), {
         taxonId: i.taxon.id,

@@ -178,10 +178,17 @@
     if (!box && Inat.openCommentBox(scope)) {
       for (let i = 0; i < 10 && !box; i++) {
         await new Promise((res) => setTimeout(res, 100));
+        if (!shownNow()) return "This isn't the observation shown.";
         box = Inat.commentBox(scope);
       }
     }
     if (!box) return "Open the comment box first.";
+    // Identify reuses its modal for the next observation: don't write one
+    // observation's names into another's draft.
+    if (!shownNow() || !box.isConnected || !scope.contains(box)) return "This isn't the observation shown.";
+    // The mentions and the note must be about the name chosen when T was pressed.
+    const nowPicked = Inat.proposedTaxon(scope);
+    if (((proposing && proposing.id) || null) !== ((nowPicked && nowPicked.id) || null)) return "The chosen name changed. Press T again.";
     const n = Inat.addMentions(box, logins);
     return n ? `Tagged ${n} who haven't said ${target.name}.` : `Already tagged for ${target.name}.`;
   }
