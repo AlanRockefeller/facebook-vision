@@ -73,6 +73,32 @@
     return (f && f.querySelector("textarea")) || null;
   }
 
+  // The boxes open for editing an ID or comment you've already posted.
+  const editBoxes = (scope) => [...scope.querySelectorAll(".edit-comment-id textarea")];
+
+  // Which box the focused element belongs to, with the edit boxes open at that
+  // moment: { box, open }, or null when it isn't one we'd write in. Anywhere in
+  // the ID form counts as its remark.
+  function boxFocus(scope, el) {
+    const open = editBoxes(scope);
+    const f = idForm(scope);
+    const main = commentBox(scope);
+    const box = open.includes(el) ? el : main && (el === main || (f && f.contains(el))) ? main : null;
+    return box && { box, open };
+  }
+
+  // The box you're writing in. Pressing T takes the focus, so this goes by the last
+  // boxFocus: an edit box opened since then, else that box if it's still open, else
+  // any open edit box, else the ID's remark or the comment box.
+  function activeBox(scope, last) {
+    const open = editBoxes(scope);
+    const main = commentBox(scope);
+    const newer = last ? open.filter((b) => !last.open.includes(b)) : open;
+    if (newer.length) return newer.pop();
+    if (last && (last.box === main || open.includes(last.box))) return last.box;
+    return open.pop() || main;
+  }
+
   // Identify's Comment button, which opens its comment box.
   function openCommentBox(scope) {
     const b = scope.querySelector(".comment-btn");
@@ -236,7 +262,7 @@
 
   const api = {
     idFromHref, currentObservation, photoUrl, observationInfo, placeOf,
-    currentUser, proposedTaxon, commentBox, openCommentBox, lastTaxonOf, mentionTargets, addMentions,
+    currentUser, proposedTaxon, commentBox, editBoxes, boxFocus, activeBox, openCommentBox, lastTaxonOf, mentionTargets, addMentions,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.FBVInat = api;
