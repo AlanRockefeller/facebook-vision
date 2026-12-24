@@ -275,81 +275,7 @@
     return h.toString(36);
   }
 
-  const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
-  const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
-
-  // Calendar days, not 24-hour steps: a day across a daylight-saving change isn't 24 h.
-  function daysBefore(now, n) {
-    const d = new Date(now.getTime());
-    d.setDate(d.getDate() - n);
-    return d;
-  }
-
-  function ymd(d) {
-    const p = (n) => String(n).padStart(2, "0");
-    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-  }
-
-  // Facebook's timestamps: "Just now", "5m", "3h", "2d", "1w", "Yesterday at 5:01 PM",
-  // "Monday at 9:00 AM", "December 3 at 5:00 PM", "December 3", "3 December 2024".
-  // Returns YYYY-MM-DD, or null when the text isn't a timestamp. Never guesses.
-  function parseFbDate(text, now) {
-    now = now || new Date();
-    const t = (text || "").trim().toLowerCase().replace(/\s+/g, " ");
-    if (!t || t.length > 60) return null;
-    if (/^just now$/.test(t)) return ymd(now);
-    let m = /^(\d{1,3}) ?(m|min|mins|minutes?|h|hr|hrs|hours?|d|days?|w|wk|wks|weeks?)( ago)?$/.exec(t);
-    if (m) {
-      const n = Number(m[1]);
-      const unit = m[2][0];
-      if (unit === "m" || unit === "h") return ymd(new Date(now.getTime() - n * (unit === "m" ? 60e3 : 3600e3)));
-      return ymd(daysBefore(now, unit === "w" ? 7 * n : n));
-    }
-    if (/^yesterday\b/.test(t)) return ymd(daysBefore(now, 1));
-    m = /^(sunday|monday|tuesday|wednesday|thursday|friday|saturday) at\b/.exec(t);
-    if (m) {
-      let back = (now.getDay() - DAYS.indexOf(m[1]) + 7) % 7;
-      if (back === 0) back = 7;
-      return ymd(daysBefore(now, back));
-    }
-    const mon = "(" + MONTHS.join("|") + ")";
-    let day, month, year;
-    m = new RegExp("^" + mon + " (\\d{1,2})(?:, (\\d{4}))?(?: at .*)?$").exec(t);
-    if (m) [month, day, year] = [MONTHS.indexOf(m[1]), Number(m[2]), m[3] && Number(m[3])];
-    if (!m) {
-      m = new RegExp("^(\\d{1,2}) " + mon + "(?: (\\d{4}))?(?: at .*)?$").exec(t);
-      if (m) [day, month, year] = [Number(m[1]), MONTHS.indexOf(m[2]), m[3] && Number(m[3])];
-    }
-    if (!m || day < 1 || day > 31) return null;
-    if (!year) {
-      year = now.getFullYear();
-      if (new Date(year, month, day) > now) year -= 1; // "December 3" seen in January
-    }
-    return ymd(new Date(year, month, day));
-  }
-
-  function postDate(unit, now) {
-    const cands = [];
-    for (const a of unit.querySelectorAll("a[href]")) {
-      const art = a.closest('[role="article"]');
-      if (art && art !== unit && isCommentArticle(art)) continue;
-      if (!/\/(posts|permalink)\/|story_fbid=|multi_permalinks=/.test(a.getAttribute("href"))) continue;
-      cands.push(a.getAttribute("aria-label"), a.textContent);
-    }
-    for (const el of unit.querySelectorAll("abbr[data-utime]")) {
-      const art = el.closest('[role="article"]');
-      if (art && art !== unit && isCommentArticle(art)) continue;
-      const s = Number(el.getAttribute("data-utime"));
-      if (s) return ymd(new Date(s * 1000));
-    }
-    for (const c of cands) {
-      const d = parseFbDate(c, now);
-      if (d) return d;
-    }
-    return null;
-  }
-
-  function postInfo(unit, loc, doc, now) {
+  function postInfo(unit, loc, doc) {
     loc = loc || root.location;
     doc = doc || root.document;
     const photos = postPhotos(unit, loc);
@@ -358,7 +284,7 @@
       return {
         postId: postIdOf(unit, loc, photos), groupId: "", groupName: "", chat: true,
         text: textOf(unit).slice(0, 4000), comments: [], photos: photos.map((p) => p.src),
-        hiddenCount: hiddenCount(unit, photos), date: null,
+        hiddenCount: hiddenCount(unit, photos),
       };
     }
     const { groupId, groupName } = groupOf(unit, loc, doc);
@@ -370,13 +296,12 @@
       comments: comments(unit, 10),
       photos: photos.map((p) => p.src),
       hiddenCount: hiddenCount(unit, photos),
-      date: postDate(unit, now),
     };
   }
 
   const api = {
     PHOTO_MIN, isFbImageUrl, isPhotoImg, postUnitOf, findPhotoPosts, postPhotos,
-    postInfo, postIdOf, expandSeeMore, barAnchor, parseFbDate, messageEl, comments,
+    postInfo, postIdOf, expandSeeMore, barAnchor, messageEl, comments,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.FBVDom = api;

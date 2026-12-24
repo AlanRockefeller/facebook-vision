@@ -11,7 +11,6 @@ function load(file, url) {
   return { doc: dom.window.document, loc: dom.window.location };
 }
 
-const NOW = new Date(2026, 11, 10, 12, 0, 0); // 2026-12-10 local
 const feed = () => load(path.join(__dirname, "data/synthetic-feed.html"), "https://www.facebook.com/groups/pnwmushrooms/");
 
 test("finds only posts with photos, not covers, avatars or comments", () => {
@@ -23,7 +22,7 @@ test("finds only posts with photos, not covers, avatars or comments", () => {
 test("post 1: id, group, text, comments, photos and hidden count", () => {
   const { doc, loc } = feed();
   const unit = doc.querySelector('[aria-posinset="1"]');
-  const info = Dom.postInfo(unit, loc, doc, NOW);
+  const info = Dom.postInfo(unit, loc, doc);
   assert.equal(info.postId, "987654321");
   assert.equal(info.groupId, "pnwmushrooms");
   assert.match(info.text, /Eugene, Oregon/);
@@ -33,22 +32,20 @@ test("post 1: id, group, text, comments, photos and hidden count", () => {
   assert.equal(info.hiddenCount, 2);
   assert.equal(info.comments.length, 2);
   assert.match(info.comments[0], /^Sam Sample: Looks like a Russula/);
-  assert.equal(info.date, "2026-12-08");
 });
 
 test("group name falls back to the page title on a group page", () => {
   const { doc, loc } = feed();
-  const info = Dom.postInfo(doc.querySelector('[aria-posinset="1"]'), loc, doc, NOW);
+  const info = Dom.postInfo(doc.querySelector('[aria-posinset="1"]'), loc, doc);
   assert.equal(info.groupName, "PNW Mushroom ID");
 });
 
-test("post 3: group from the header link, permalink id, written date", () => {
+test("post 3: group from the header link, permalink id", () => {
   const { doc, loc } = feed();
-  const info = Dom.postInfo(doc.querySelector('[aria-posinset="3"]'), loc, doc, NOW);
+  const info = Dom.postInfo(doc.querySelector('[aria-posinset="3"]'), loc, doc);
   assert.equal(info.groupId, "123456789");
   assert.equal(info.groupName, "Mushroom Identification Forum");
   assert.equal(info.postId, "555");
-  assert.equal(info.date, "2026-12-03");
   assert.equal(info.text, "");
 });
 
@@ -72,24 +69,8 @@ test("feed posts under a permalink-looking page URL keep their own ids", () => {
   const html = fs.readFileSync(path.join(__dirname, "data/synthetic-feed.html"), "utf8");
   const dom = new JSDOM(html, { url: "https://www.facebook.com/groups/pnwmushrooms/?multi_permalinks=999" });
   const { document: doc, location: loc } = dom.window;
-  const ids = Dom.findPhotoPosts(doc, loc).map((u) => Dom.postInfo(u, loc, doc, NOW).postId);
+  const ids = Dom.findPhotoPosts(doc, loc).map((u) => Dom.postInfo(u, loc, doc).postId);
   assert.deepEqual(ids, ["987654321", "555"]);
-});
-
-test("parseFbDate handles Facebook's formats and never guesses", () => {
-  const p = (t) => Dom.parseFbDate(t, NOW);
-  assert.equal(p("Just now"), "2026-12-10");
-  assert.equal(p("3h"), "2026-12-10");
-  assert.equal(p("2d"), "2026-12-08");
-  assert.equal(p("1w"), "2026-12-03");
-  assert.equal(p("Yesterday at 5:01 PM"), "2026-12-09");
-  assert.equal(p("Monday at 9:00 AM"), "2026-12-07");
-  assert.equal(p("December 3 at 5:00 PM"), "2026-12-03");
-  assert.equal(p("3 December 2024"), "2024-12-03");
-  assert.equal(p("December 25"), "2025-12-25");
-  assert.equal(p("Pat Example"), null);
-  assert.equal(p("s2ndopoet"), null);
-  assert.equal(p(""), null);
 });
 
 test("a permalink page: the post is role=main, comments excluded", () => {
@@ -101,7 +82,7 @@ test("a permalink page: the post is role=main, comments excluded", () => {
   const dom = new JSDOM(html, { url: "https://www.facebook.com/groups/1/posts/42/" });
   const units = Dom.findPhotoPosts(dom.window.document, dom.window.location);
   assert.equal(units.length, 1);
-  const info = Dom.postInfo(units[0], dom.window.location, dom.window.document, NOW);
+  const info = Dom.postInfo(units[0], dom.window.location, dom.window.document);
   assert.equal(info.postId, "42");
   assert.equal(info.photos.length, 1);
 });
@@ -115,8 +96,8 @@ for (const f of fs.existsSync(fixtures) ? fs.readdirSync(fixtures).filter((x) =>
     const units = Dom.findPhotoPosts(doc, loc);
     console.log(`${f}: ${units.length} photo posts`);
     for (const u of units) {
-      const info = Dom.postInfo(u, loc, doc, NOW);
-      console.log(" ", info.postId, info.photos.length, "+" + info.hiddenCount, info.date, JSON.stringify(info.text.slice(0, 60)));
+      const info = Dom.postInfo(u, loc, doc);
+      console.log(" ", info.postId, info.photos.length, "+" + info.hiddenCount, JSON.stringify(info.text.slice(0, 60)));
       assert.ok(info.postId);
       assert.ok(info.photos.length > 0);
     }
@@ -138,7 +119,7 @@ test("a reply nested in a comment isn't folded into the parent comment", () => {
     <div role="article" aria-label="Comment by Sam Sample 1 day ago"><div dir="auto">Russula</div>
       <div role="article" aria-label="Reply by Pat Example 1 day ago"><div dir="auto">Smells fishy</div></div>
     </div>`);
-  const info = Dom.postInfo(unit, loc, doc, NOW);
+  const info = Dom.postInfo(unit, loc, doc);
   assert.deepEqual(info.comments, ["Sam Sample: Russula", "Pat Example: Smells fishy"]);
 });
 
@@ -147,18 +128,10 @@ test("the post's own permalink wins over a post linked in its text", () => {
     <a href="https://www.facebook.com/permalink.php?story_fbid=123&id=9" aria-label="2d">2d</a>
     <div data-ad-rendering-role="story_message"><div dir="auto">Same as
       <a href="https://www.facebook.com/groups/pnwmushrooms/posts/999/">this one</a></div></div>${PHOTO}`);
-  assert.equal(Dom.postInfo(unit, loc, doc, NOW).postId, "123");
+  assert.equal(Dom.postInfo(unit, loc, doc).postId, "123");
   // With no link of its own, a linked post is still better than nothing.
   const bare = post(`<div data-ad-rendering-role="story_message"><div dir="auto">
     <a href="https://www.facebook.com/groups/pnwmushrooms/posts/999/">see</a></div></div>
     <img src="https://scontent.xx.fbcdn.net/v/p_n.jpg" width="400" height="300">`);
-  assert.equal(Dom.postInfo(bare.unit, bare.loc, bare.doc, NOW).postId, "999");
-});
-
-test("a timestamp inside a comment isn't taken as the post's date", () => {
-  const { unit, loc, doc } = post(`
-    <a href="https://www.facebook.com/groups/pnwmushrooms/posts/987/" aria-label="2d">2d</a>${PHOTO}
-    <div role="article" aria-label="Comment by Sam Sample"><div dir="auto">Nice</div>
-      <abbr data-utime="${Date.UTC(2025, 0, 1) / 1000}">Jan 1, 2025</abbr></div>`);
-  assert.equal(Dom.postInfo(unit, loc, doc, NOW).date, "2026-12-08");
+  assert.equal(Dom.postInfo(bare.unit, bare.loc, bare.doc).postId, "999");
 });

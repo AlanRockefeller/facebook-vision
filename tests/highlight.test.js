@@ -442,3 +442,21 @@ test("“Use for Vision” clicked while a highlight is looked up is the newer c
   assert.equal(st.place.source, "codex");
   assert.equal(vision.length, 0, "the retired highlighted press doesn't start Vision");
 });
+
+test("the × in an empty-placed box retires a highlight still being looked up", async () => {
+  let release;
+  const { core, st, vision, highlight, card } = setup({ geocode: () => new Promise((r) => (release = r)) });
+  highlight("text", "Santa Cruz");
+  core.act.clickTool(st, "vision", core.act.highlightedText(st));
+  await settle();
+  assert.match(card().textContent, /Looking up your highlight/);
+  card().querySelector('input[aria-label="Place"]').value = "Mar";
+  card().querySelector(".field .clear").click();
+  assert.doesNotMatch(card().textContent, /Looking up your highlight/);
+  release({ ok: true, results: [{ label: "Santa Cruz", lat: 36.97, lng: -122.03 }] });
+  await settle();
+  assert.equal(st.place, null, "the late answer sets no place");
+  assert.equal(st.placeCleared, false, "the group's place can still apply");
+  assert.equal(vision.length, 0);
+  assert.equal(card().querySelector('input[aria-label="Place"]').value, "");
+});

@@ -35,16 +35,15 @@
     const idle = () => ({ status: "idle" });
 
     // info.place: a place the post itself gives (iNaturalist coordinates).
-    // info.date: the post's date; Facebook posts without one fall back to today.
+    // info.date: when an iNaturalist observation was made. Facebook posts always go as today.
     function newState(info, unit) {
       let st = posts.get(info.postId);
       if (!st) {
-        const dateFrom = info.date ? (info.site === "inat" ? "observed" : "post") : (info.site === "inat" ? null : "today");
         st = {
           id: info.postId, unit, info, bars: new Set(),
           vision: idle(), codex: idle(), dna: idle(),
           place: info.place || null, placeCleared: false,
-          date: info.date || (info.site === "inat" ? null : today()), dateFrom,
+          date: info.site === "inat" ? info.date || null : today(),
         };
         posts.set(info.postId, st);
         applyGroupPlace(st);
@@ -68,6 +67,7 @@
     // Callers have already shown "running", so a failure here must not escape:
     // keep the post as it was last read.
     async function reload(st, expand) {
+      if (st.info.site !== "inat") st.date = today(); // the tab may have been open since yesterday
       if (!site.reload) return;
       const before = barcodeKey(st);
       try {
@@ -146,7 +146,7 @@
       await reload(st, false);
       if (st.vision !== run) return;
       applyGroupPlace(st);
-      refresh(st, "meta"); // the re-read may have brought a date or more photos
+      refresh(st, "meta"); // the re-read may have brought a place or more photos
       st.visionRerun = false; // this request carries the place and date as they are now
       st.visionAsked = askedFor(st);
       let r;
@@ -315,6 +315,13 @@
       st.placeAlternatives = null;
     }
 
+    // The × on a post without a place: only a highlight still being looked up is
+    // left to retire. Unlike clearPlace, the group's place still applies later.
+    function cancelLookup(st) {
+      dropLookup(st);
+      refresh(st, "meta");
+    }
+
     async function setPlace(st, place, opts) {
       dropLookup(st);
       const version = placeChanged(st);
@@ -375,13 +382,6 @@
       if (key(st.place) === before) return;
       refresh(st, "meta");
       refresh(st, "codex");
-      rerunVisionIfShown(st);
-    }
-
-    function setDate(st, date) {
-      st.date = date;
-      st.dateFrom = "you"; // set or cleared by you: re-reading the post won't change it
-      refresh(st, "meta");
       rerunVisionIfShown(st);
     }
 
@@ -542,8 +542,8 @@
     }
 
     const act = {
-      clickTool, runVision, runCodex, runDna, updateDna, hasDna, cancelCodex, setPlace, clearPlace, forgetGroupPlace,
-      editPhotos, setDate, useCodexPlace, geocode, copy, highlightedText, selectionIn,
+      clickTool, runVision, runCodex, runDna, updateDna, hasDna, cancelCodex, setPlace, clearPlace, cancelLookup, forgetGroupPlace,
+      editPhotos, useCodexPlace, geocode, copy, highlightedText, selectionIn,
       savedPlaces: () => prefs.savedPlaces,
       openOptions: () => browser.runtime.sendMessage({ type: "openOptions" }),
       // The card's × was pressed on this post: on iNaturalist it then stays closed

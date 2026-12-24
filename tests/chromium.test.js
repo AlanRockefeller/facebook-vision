@@ -155,3 +155,13 @@ test("background in a Chromium worker: replies through sendResponse and returns 
   assert.match(fetched[0], /nominatim/);
   assert.equal(listeners.message({ type: "nonsense" }, {}, () => assert.fail("no reply expected")), false);
 });
+
+test("two letters are looked up as a US state", async () => {
+  const { listeners, fetched } = loadWorker();
+  const ask = (q) => new Promise((resolve) => listeners.message({ type: "geocode", q }, {}, resolve));
+  for (const q of ["WA", " ny ", "zz", "Ore"]) await ask(q);
+  assert.match(fetched[0], /&country=United%20States&state=Washington$/);
+  assert.match(fetched[1], /&state=New%20York$/);
+  assert.match(fetched[2], /&q=zz$/, "not a state: an ordinary search");
+  assert.match(fetched[3], /&q=Ore$/);
+});

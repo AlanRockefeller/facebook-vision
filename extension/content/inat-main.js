@@ -19,7 +19,7 @@
   // Before each Vision or Codex run, re-read the observation, so new IDs, comments
   // or photos added while you work in Identify reach Codex. The background page
   // caches each observation for 10 minutes, so this costs nothing in between.
-  // A place or date you changed on the card is kept.
+  // A place you changed on the card is kept.
   async function reload(st) {
     let r;
     try {
@@ -31,10 +31,7 @@
     const old = st.info;
     st.info = r.info;
     if (!st.placeCleared && st.place === old.place) st.place = r.info.place || null;
-    if (st.dateFrom === "observed" || (!st.date && st.dateFrom !== "you")) {
-      st.date = r.info.date || null;
-      st.dateFrom = r.info.date ? "observed" : null;
-    }
+    st.date = r.info.date || null;
   }
 
   const core = window.FBVCore.makeCore({
