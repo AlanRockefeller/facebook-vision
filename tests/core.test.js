@@ -327,10 +327,13 @@ test("the × in the Place box clears typed text, or the post's place", async () 
 
     await core.act.setPlace(st, { label: "Marin", lat: 38, lng: -122.6, source: "typed" });
     assert.equal(field().value, "Marin");
+    field().value = ""; // text deleted by hand: the place still applies, so the × stays
+    assert.notEqual(w.getComputedStyle(x()).display, "none");
     x().click();
     assert.equal(st.place, null);
     assert.equal(field().value, "");
     assert.equal(root.activeElement, field());
+    assert.equal(w.getComputedStyle(x()).display, "none", "nothing left to clear");
     assert.ok(![...root.querySelectorAll("button")].some((b) => b.textContent === "Clear"));
     assert.equal(root.querySelector('input[type="date"]'), null, "no date field");
   } finally {

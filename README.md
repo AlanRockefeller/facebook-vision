@@ -75,7 +75,7 @@ The read-only sandbox alone isn't enough: it still lets commands read any file o
   - Every Vision or Codex run reads it again (from that cache while it's fresh), so IDs, comments and photos added while you work in Identify are included. A place you changed on the card is kept.
 - **Vision** gets the `large` photos (1024 px), the public coordinates and the observed date. This differs from Facebook, where Vision gets no place unless you set one, because the observation's own location is real data.
   - Obscured locations are marked "obscured" on the card. They're still close enough for Vision's regional check.
-  - Clear the place on the card to send photos only.
+  - Clear the place on the card to leave the location out. The observed date is still sent.
   - `client_ref` is `inat:<id>`.
 - **Codex** gets a reviewer's prompt and the `original` photos (≤2048 px, re-encoded to ≤1600 px). It gets the current IDs, and is told they may be wrong. Its suggested text is an iNaturalist comment (**Copy comment**). "Use for Vision" on its place guess is hidden while the observation's own coordinates are in use.
 - **DNA barcode:** on an observation with a `DNA Barcode ITS` field, the button gets a third part, **DNA**, and the card a section saying what that sequence is in MycoMap: a species, a provisional name, no single name, or nothing close. Opening the card with Vision or Codex looks it up too.

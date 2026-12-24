@@ -315,6 +315,13 @@
       st.placeAlternatives = null;
     }
 
+    // The × on a post without a place: only a highlight still being looked up is
+    // left to retire. Unlike clearPlace, the group's place still applies later.
+    function cancelLookup(st) {
+      dropLookup(st);
+      refresh(st, "meta");
+    }
+
     async function setPlace(st, place, opts) {
       dropLookup(st);
       const version = placeChanged(st);
@@ -535,7 +542,7 @@
     }
 
     const act = {
-      clickTool, runVision, runCodex, runDna, updateDna, hasDna, cancelCodex, setPlace, clearPlace, forgetGroupPlace,
+      clickTool, runVision, runCodex, runDna, updateDna, hasDna, cancelCodex, setPlace, clearPlace, cancelLookup, forgetGroupPlace,
       editPhotos, useCodexPlace, geocode, copy, highlightedText, selectionIn,
       savedPlaces: () => prefs.savedPlaces,
       openOptions: () => browser.runtime.sendMessage({ type: "openOptions" }),

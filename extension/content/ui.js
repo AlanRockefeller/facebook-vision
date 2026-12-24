@@ -55,7 +55,8 @@
                   display: flex; align-items: center; justify-content: center; font-size: 16px; color: var(--muted); }
   .field .clear:hover { color: var(--text); }
   .field .clear:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; border-radius: 6px; }
-  .field input:placeholder-shown + .clear { display: none; } /* nothing to clear */
+  /* Nothing to clear. A place still applied keeps its ×, even with its text deleted. */
+  .field:not(.applied) input:placeholder-shown + .clear { display: none; }
   .picks { display: flex; flex-direction: column; gap: 3px; margin: 4px 0; }
   .picks button.b { white-space: normal; border-radius: 6px; text-align: left; }
   .answer { font-size: 15px; font-weight: 700; margin: 2px 0 6px; }
@@ -338,11 +339,12 @@
           act.clearPlace(st); // redraws the editor
         } else {
           input.value = "";
-          input.dispatchEvent(new Event("input")); // drops a lookup and its matches
+          input.dispatchEvent(new Event("input")); // drops a typed lookup and its matches
+          act.cancelLookup(st); // and a highlight's
         }
         this.placeSec.querySelector("input[type=text]").focus();
       };
-      const row = h("div", { class: "row" }, h("span", { class: "lbl" }, "Place"), h("span", { class: "field" }, input,
+      const row = h("div", { class: "row" }, h("span", { class: "lbl" }, "Place"), h("span", { class: p ? "field applied" : "field" }, input,
         h("button", { class: "clear", type: "button", title: "Clear", "aria-label": "Clear place", onclick: clear }, "×")));
       if (p) {
         const sources = { group: "group default", typed: "you", saved: "saved", codex: "from Codex", coords: "coordinates", inat: "observation", highlight: "from your highlight" };
