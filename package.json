@@ -4,7 +4,7 @@
   "private": true,
   "description": "Firefox and Chromium extension: identify the mushroom photos in a Facebook post or iNaturalist observation with MycoMap Vision or the local Codex CLI",
   "scripts": {
-    "test": "node --test 'tests/*.test.js' && python3 -W ignore -m unittest host/test_host.py",
+    "test": "node --test 'tests/*.test.js' && python3 -W ignore -m unittest host/test_host.py host/test_barcodes.py",
     "lint": "web-ext lint -s extension",
     "start": "web-ext run -s extension --url https://www.facebook.com/",
     "build": "web-ext build -s extension --overwrite-dest",

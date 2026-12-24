@@ -263,6 +263,20 @@ browser.runtime.onConnect.addListener((tab) => {
   });
 });
 
+// ------------------------------------------------------------------ DNA barcodes (native helper)
+
+// One question, one answer from the helper: { ok, data } or { ok: false, error, setup }.
+async function askBarcodes(message) {
+  let r;
+  try {
+    r = await browser.runtime.sendNativeMessage(HOST_NAME, message);
+  } catch (e) {
+    return { ok: false, error: helperError(e) };
+  }
+  if (r && r.data) return { ok: true, data: r.data };
+  return { ok: false, error: (r && r.message) || "The helper didn't answer.", setup: !!(r && r.setup) };
+}
+
 // ------------------------------------------------------------------ messages
 
 function handleMessage(msg) {
@@ -279,6 +293,10 @@ function handleMessage(msg) {
       return browser.runtime.sendNativeMessage(HOST_NAME, { type: "ping" })
         .then((r) => ({ ok: true, data: r }))
         .catch((e) => ({ ok: false, error: helperError(e) }));
+    case "barcode":
+      return askBarcodes({ type: "barcode", sequence: String(msg.sequence || ""), observation: String(msg.observation || "") });
+    case "barcodeUpdate":
+      return askBarcodes({ type: "barcode_update" });
     case "openOptions":
       return browser.runtime.openOptionsPage();
     default:

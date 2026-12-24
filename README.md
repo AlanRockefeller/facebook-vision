@@ -77,6 +77,16 @@ The read-only sandbox alone isn't enough: it still lets commands read any file o
   - Clear the place on the card to send photos only.
   - `client_ref` is `inat:<id>`.
 - **Codex** gets a reviewer's prompt and the `original` photos (≤2048 px, re-encoded to ≤1600 px). It gets the current IDs, and is told they may be wrong. Its suggested text is an iNaturalist comment (**Copy comment**). "Use for Vision" on its place guess is hidden while the observation's own coordinates are in use.
+- **DNA barcode:** on an observation with a `DNA Barcode ITS` field, the button gets a third part, **DNA**, and the card a section saying what that sequence is in MycoMap: a species, a provisional name, no single name, or nothing close. Opening the card with Vision or Codex looks it up too.
+  - It's searched on your computer in about half a second, in a small copy of MycoMap's validated sequences. The barcode isn't sent anywhere.
+  - **Setting up:** press **Download** in that section (or run `python3 host/barcodes.py update`). It fetches MycoMap's sequences and names (about 45 MB) and, unless BLAST+ is already installed, NCBI's (about 300 MB, of which two programs are kept). It takes about 130 MB in `~/.local/share/fbvision-barcodes`. MycoMap publishes new files nightly; the card shows your copy's date and offers **Update** after 30 days.
+  - **How the name is chosen:** by the MycoMap step of [mycomap.org's autovalidation](https://github.com/BiodiverseLabs/mycomap-validation), without its GenBank, type specimen, contaminant or photo checks. Each specimen votes once per name, and the observation's own sequences never vote. Identity ignores differences in homopolymer length.
+    1. Two or more matches at 100% that all agree.
+    2. Otherwise two or more at 99.5%, with 70% on one name.
+    3. Otherwise 70% on one name at 99%, where one match is enough. The card marks these as weaker.
+
+    Each name, including the ones that also matched, links to up to three of its specimens and to the MycoMap sequence that matched. A specimen can have more than one sequence, and the odd one out is often why another name turns up. A name from another genus with at most a fifth of the winner's specimens is shown as a small footnote, as probably mislabelled or contaminated.
+  - **How often it agrees:** on 400 random validated observations, with their own sequences left out, 355 got their validated name, 18 another name and 27 no single name (December 2026).
 - **Tagging (the card's T):** the small grey **T** in the card's top-left corner is a button. It adds `@username` mentions to iNaturalist's open text box for everyone who has commented on or identified the observation, except:
   - you;
   - anyone whose standing ID is already your name, or something finer (a species under your genus, a variety under your species).
@@ -145,6 +155,7 @@ python3 host/fbvision_host.py --selftest photo.jpg "found under oaks near Santa 
 - `extension/content/main.js` finds Facebook posts and puts the buttons in.
 - `extension/background.js` downloads and resizes photos, calls Vision and the iNaturalist API, geocodes places, and talks to the helper.
 - `host/fbvision_host.py` is the native helper.
+- `host/barcodes.py` holds the barcode lookup: the database, the search and the naming rules.
 
 ### Real Facebook pages as test fixtures
 
