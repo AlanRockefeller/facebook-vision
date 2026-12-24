@@ -304,10 +304,28 @@ def run_blast(program: str, database: Path, bases: str) -> list[list[str]]:
     return rows
 
 
+@contextlib.contextmanager
+def build_in_use(exclusive: bool = False):
+    """Held (shared) by each lookup while it reads a build, and alone by an update while
+    it deletes old ones, so a build never goes away under a lookup."""
+    try:
+        f = open(DATA_DIR / "in-use", "a")
+    except FileNotFoundError:  # no data folder: nothing was ever set up
+        raise NotSetUp("MycoMap's barcode database isn't on this computer yet.") from None
+    with f:
+        fcntl.flock(f, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+        yield
+
+
 def lookup(sequence, observation: str = "") -> dict:
     """observation: "inat:123", whose own sequences are reported but never vote."""
-    started = time.monotonic()
     bases = clean_sequence(sequence)
+    with build_in_use():
+        return _lookup(bases, observation)
+
+
+def _lookup(bases: str, observation: str) -> dict:
+    started = time.monotonic()
     folder, info = current_build()
     blastn = find_program("blastn")
     if not blastn:
@@ -454,22 +472,26 @@ def update() -> dict:
             came_from = download(DOWNLOADS + SEQUENCES, tmp / "sequences.gz")
             names_from = download(DOWNLOADS + NAMES, tmp / "names.gz")
             dates = [re.search(r"\d{4}-\d{2}-\d{2}", url) for url in (came_from, names_from)]
-            version = dates[0][0] if dates[0] else time.strftime("%Y-%m-%d")
+            if not all(dates):
+                raise RuntimeError("MycoMap's downloads no longer say which release they are from, so nothing was changed.")
+            version = dates[0][0]
+            if dates[1][0] != version:
+                raise RuntimeError("MycoMap is publishing a new release just now. Try again in a few minutes.")
             made = tmp / "build"
             made.mkdir()
             info = build(made, tmp / "sequences.gz", tmp / "names.gz", version, find_program("makeblastdb"))
             if before and info["sequences"] < before["sequences"] / 2:
                 raise RuntimeError("MycoMap's new files hold less than half as many sequences, so the old database was kept.")
-            folder = DATA_DIR / f"build-{version}-{os.getpid()}"
-            shutil.rmtree(folder, ignore_errors=True)
+            folder = DATA_DIR / f"build-{version}-{time.time_ns()}"
             os.replace(made, folder)
             (tmp / "current").write_text(folder.name, encoding="utf-8")
             os.replace(tmp / "current", DATA_DIR / "current")
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
-        for old in DATA_DIR.glob("build-*"):
-            if old != folder:
-                shutil.rmtree(old, ignore_errors=True)
+        with build_in_use(exclusive=True):
+            for old in DATA_DIR.glob("build-*"):
+                if old != folder:
+                    shutil.rmtree(old, ignore_errors=True)
         return info
 
 

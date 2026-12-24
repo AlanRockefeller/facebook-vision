@@ -6,6 +6,8 @@ import os
 import random
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -97,6 +99,9 @@ class Lookup(unittest.TestCase):
         patch = mock.patch.object(b, "DATA_DIR", self.dir / "data dir")
         patch.start()
         self.addCleanup(patch.stop)
+        disk = mock.patch("shutil.disk_usage", return_value=mock.Mock(free=b.MIN_FREE_BYTES))
+        self.disk = disk.start()  # these small builds don't need the real space
+        self.addCleanup(disk.stop)
         bin_dir = b.DATA_DIR / "blast" / b.BLAST_VERSION
         bin_dir.mkdir(parents=True)
         # makeblastdb keeps the FASTA; blastn answers every sequence as an end-to-end match.
@@ -153,6 +158,45 @@ for line in open(sys.argv[sys.argv.index("-db") + 1] + ".nsq"):
         self.assertEqual(b.lookup(SEQ)["votes"], 3)
         self.assertEqual(len(list(b.DATA_DIR.glob("build-*"))), 1)
         self.assertEqual(list(b.DATA_DIR.glob("tmp-*")), [])
+
+    def test_too_little_disk_space(self):
+        self.disk.return_value.free = b.MIN_FREE_BYTES - 1
+        with mock.patch.object(b, "download") as download:
+            self.assertIn("disk space", b.answer({"type": "barcode_update"})["message"])
+        download.assert_not_called()
+
+    def test_files_from_two_releases_are_refused(self):
+        def mixed(url, target):
+            came_from = self.fake_download(url, target)
+            return came_from.replace("-23", "-24") if url.endswith(b.NAMES) else came_from
+
+        with mock.patch.object(b, "download", mixed):
+            self.assertIn("Try again", b.answer({"type": "barcode_update"})["message"])
+        self.assertEqual(list(b.DATA_DIR.glob("build-*")), [])
+
+    def test_an_update_waits_for_a_lookup_before_deleting_its_build(self):
+        with mock.patch.object(b, "download", self.fake_download):
+            b.update()
+            real, seen, updating = b.current_build, [], []
+
+            def update_meanwhile():
+                got = real()
+                if threading.current_thread() is threading.main_thread():
+                    t = threading.Thread(target=b.update)
+                    t.start()
+                    updating.append(t)
+                    deadline = time.monotonic() + 20
+                    while real()[0] == got[0] and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    time.sleep(0.2)  # time enough to delete it, were it not held
+                    seen.append(real()[0] != got[0])
+                return got
+
+            with mock.patch.object(b, "current_build", update_meanwhile):
+                self.assertEqual(b.lookup(SEQ)["votes"], 3)
+                updating[0].join(20)
+        self.assertEqual(seen, [True])
+        self.assertEqual(len(list(b.DATA_DIR.glob("build-*"))), 1)
 
     def test_bad_sequences(self):
         for bad in ("Use this no.", "ACGT", None, "ACGT" * 2000):

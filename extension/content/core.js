@@ -69,12 +69,22 @@
     // keep the post as it was last read.
     async function reload(st, expand) {
       if (!site.reload) return;
+      const before = barcodeKey(st);
       try {
         await site.reload(st, expand);
       } catch (e) {
         console.warn("Vision: couldn't re-read the post", e);
       }
+      // The barcode was added, changed or removed: the old answer isn't about it. A
+      // database download carries on, and looks up what's there when it ends.
+      if (barcodeKey(st) !== before && !st.dna.phase) {
+        st.dna = idle();
+        refresh(st, "dna");
+        runDna(st);
+      }
     }
+
+    const barcodeKey = (st) => (st.info.barcodes || []).map((b) => b.bases).join();
 
     // ------------------------------------------------------------ redraw
 

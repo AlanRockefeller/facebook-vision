@@ -114,6 +114,24 @@ test("opening the card with Vision looks the barcode up too; a 99% match says it
   assert.match(text, /Russula c · 97\.2%/);
 });
 
+test("a barcode changed on iNaturalist is looked up again when Vision re-reads the observation; an unchanged one isn't", async () => {
+  const obs = withFields(ITS);
+  const { sent, press } = await open(obs, (m) => ({ ok: true, data: Object.assign({}, NAMED, { name: m.sequence === BASES ? "Russula old" : "Russula new" }) }));
+  const looked = () => sent.filter((m) => m.type === "barcode").map((m) => m.sequence);
+  const root = await press("DNA");
+  const runVision = async () => {
+    [...root.querySelectorAll("button")].find((b) => /^Run/.test(b.textContent)).click();
+    await sleep(80);
+  };
+  await runVision();
+  assert.deepEqual(looked(), [BASES]);
+  obs.ofvs = [{ name: "DNA Barcode ITS", value: BASES + "GGG" }];
+  await runVision();
+  assert.deepEqual(looked(), [BASES, BASES + "GGG"]);
+  assert.match(root.textContent, /Russula new/);
+  assert.doesNotMatch(root.textContent, /Russula old/);
+});
+
 test("not set up: the Download button fetches the database, then looks up", async () => {
   let ready = false;
   const { sent, press } = await open(withFields(ITS), (m) => {
