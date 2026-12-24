@@ -189,7 +189,7 @@ class HostTests(unittest.TestCase):
         t = threading.Thread(target=host.serve, args=(stdin_r, out), daemon=True)
         t.start()
         for _ in range(100):
-            if fake.pidfile.exists():
+            if fake.pidfile.exists() and fake.pidfile.read_text():  # there, and written to
                 break
             time.sleep(0.05)
         return t, int(fake.pidfile.read_text()), out

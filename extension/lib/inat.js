@@ -209,6 +209,26 @@
     };
   }
 
+  // The ITS barcodes in the observation fields ("DNA Barcode ITS", "... ITS #2"),
+  // as bare bases. Anything that isn't a sequence ("Use this no.") is skipped.
+  function barcodesOf(obs) {
+    const out = [];
+    for (const f of obs.ofvs || []) {
+      if (!f || !/DNA Barcode ITS/i.test(f.name || "")) continue;
+      const bases = String(f.value || "").split(/[\r\n]+/).filter((l) => !/^\s*>/.test(l)).join("").replace(/[\s\d-]/g, "").toUpperCase();
+      if (!/^[ACGTURYSWKMBDHVN]{100,5000}$/.test(bases) || out.some((b) => b.bases === bases)) continue;
+      out.push({ field: clip(f.name, 60), bases });
+    }
+    return out.slice(0, 4);
+  }
+
+  // The observation's MycoMap BLAST page, from its field.
+  function blastPageOf(obs) {
+    const f = (obs.ofvs || []).find((x) => x && x.name === "MycoMap BLAST Results");
+    const url = f ? String(f.value || "").trim() : "";
+    return /^https:\/\/(www\.)?mycomap\.(com|org)\/\S*$/.test(url) ? url : null;
+  }
+
   // The API's observation -> the shape core.js keeps per post.
   function observationInfo(obs) {
     const photos = (obs.photos || []).filter((p) => p && PHOTO_HOSTS.test(p.url || "") && !p.hidden);
@@ -249,6 +269,8 @@
       date,
       place,
       activity: activityOf(obs),
+      barcodes: barcodesOf(obs),
+      blastPage: blastPageOf(obs),
       codexExtra: {
         source: "inaturalist",
         current_identifications: ids,

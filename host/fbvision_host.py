@@ -8,7 +8,10 @@ In:  {"type": "ping"}
      {"type": "identify", "photos": [base64 JPEG, ...], "context": {...},
       "model": optional, "effort": optional}
      {"type": "cancel"}
+     {"type": "barcode", "sequence": "ACGT...", "observation": "inat:123"}   see barcodes.py
+     {"type": "barcode_update"}
 Out: {"type": "pong", ...}
+     {"type": "barcode", "data": {...}}, {"type": "barcode_updated", "data": {...}}
      {"type": "status", "elapsed": seconds}       every few seconds while Codex runs
      {"type": "result", "data": {...}}
      {"type": "error", "message": "..."}
@@ -448,6 +451,11 @@ def serve(stdin, stdout) -> int:
     kind = first.get("type")
     if kind == "ping":
         send(ping())
+        return 0
+    if kind in ("barcode", "barcode_update"):
+        import barcodes  # here, so a Codex run never depends on it
+
+        send(barcodes.answer(first))
         return 0
     if kind != "identify":
         send({"type": "error", "message": f"Unknown request {kind!r}."})

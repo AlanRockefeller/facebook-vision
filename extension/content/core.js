@@ -42,7 +42,7 @@
         const dateFrom = info.date ? (info.site === "inat" ? "observed" : "post") : (info.site === "inat" ? null : "today");
         st = {
           id: info.postId, unit, info, bars: new Set(),
-          vision: idle(), codex: idle(),
+          vision: idle(), codex: idle(), dna: idle(),
           place: info.place || null, placeCleared: false,
           date: info.date || (info.site === "inat" ? null : today()), dateFrom,
         };
@@ -69,12 +69,22 @@
     // keep the post as it was last read.
     async function reload(st, expand) {
       if (!site.reload) return;
+      const before = barcodeKey(st);
       try {
         await site.reload(st, expand);
       } catch (e) {
         console.warn("Vision: couldn't re-read the post", e);
       }
+      // The barcode was added, changed or removed: the old answer isn't about it. A
+      // database download carries on, and looks up what's there when it ends.
+      if (barcodeKey(st) !== before && !st.dna.phase) {
+        st.dna = idle();
+        refresh(st, "dna");
+        runDna(st);
+      }
     }
+
+    const barcodeKey = (st) => (st.info.barcodes || []).map((b) => b.bases).join();
 
     // ------------------------------------------------------------ redraw
 
@@ -89,6 +99,7 @@
         if (!part || part === "meta") card.renderMeta();
         if (!part || part === "vision") card.renderVision();
         if (!part || part === "codex") card.renderCodex();
+        if (!part || part === "dna") card.renderDna();
       }
     }
 
@@ -210,6 +221,51 @@
         }, st.info.codexExtra || {}),
       });
     }
+
+    // Look the observation's ITS barcodes up in the local copy of MycoMap's validated
+    // sequences (host/barcodes.py). Nothing leaves this computer.
+    async function runDna(st) {
+      if (st.dna.status === "running" || !hasDna(st)) return;
+      const run = { status: "running" };
+      st.dna = run;
+      refresh(st, "dna");
+      const results = [];
+      let failed = null;
+      for (const b of st.info.barcodes) {
+        const r = await ask({ type: "barcode", sequence: b.bases, observation: st.id });
+        if (st.dna !== run) return;
+        if (!r.ok) {
+          failed = r;
+          break;
+        }
+        results.push(Object.assign({ field: b.field }, r.data));
+      }
+      st.dna = failed ? { status: "error", error: failed.error, setup: failed.setup } : { status: "done", results };
+      refresh(st, "dna");
+    }
+
+    // Download MycoMap's sequences (and BLAST+ the first time), then look up again.
+    async function updateDna(st) {
+      if (st.dna.status === "running") return;
+      const run = { status: "running", phase: "Downloading MycoMap's barcodes…" };
+      st.dna = run;
+      refresh(st, "dna");
+      const r = await ask({ type: "barcodeUpdate" });
+      if (st.dna !== run) return;
+      st.dna = r.ok ? idle() : { status: "error", error: r.error, setup: true };
+      if (r.ok) return runDna(st);
+      refresh(st, "dna");
+    }
+
+    async function ask(message) {
+      try {
+        return (await browser.runtime.sendMessage(message)) || { ok: false, error: "The extension didn't answer." };
+      } catch (e) {
+        return { ok: false, error: e.message || String(e) };
+      }
+    }
+
+    const hasDna = (st) => !!(st.info.barcodes && st.info.barcodes.length);
 
     // The Cancel button: also retires a Codex press still waiting on its
     // highlight's lookup. Internal restarts (photo edits) use stopCodex.
@@ -482,11 +538,11 @@
         runCodex(st);
         return;
       }
-      if (t.status === "idle" || t.status === "error") (tool === "vision" ? runVision : runCodex)(st);
+      if (t.status === "idle" || t.status === "error") ({ vision: runVision, codex: runCodex, dna: runDna })[tool](st);
     }
 
     const act = {
-      clickTool, runVision, runCodex, cancelCodex, setPlace, clearPlace, forgetGroupPlace,
+      clickTool, runVision, runCodex, runDna, updateDna, hasDna, cancelCodex, setPlace, clearPlace, forgetGroupPlace,
       editPhotos, setDate, useCodexPlace, geocode, copy, highlightedText, selectionIn,
       savedPlaces: () => prefs.savedPlaces,
       openOptions: () => browser.runtime.sendMessage({ type: "openOptions" }),
@@ -500,6 +556,7 @@
     function showCard(st) {
       if (!card) card = new root.FBVUi.Card(act);
       card.show(st);
+      if (st.dna.status === "idle") runDna(st); // local and quick, so it needs no press of its own
     }
 
     // The post the open card shows, or null when the card is closed.

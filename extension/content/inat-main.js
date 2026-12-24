@@ -209,7 +209,7 @@
     return n ? `Tagged ${n} who haven't said ${target.name}.` : `Already tagged for ${target.name}.`;
   }
 
-  const hasRun = (st) => st.vision.status !== "idle" || st.codex.status !== "idle";
+  const hasRun = (st) => [st.vision, st.codex, st.dna].some((t) => t.status !== "idle");
 
   // ------------------------------------------------------------ keyboard
 

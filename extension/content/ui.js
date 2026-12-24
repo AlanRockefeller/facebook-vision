@@ -71,6 +71,7 @@
   .specs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 6px 0; }
   .spec { font-size: 11px; color: var(--text); text-decoration: none; }
   .spec img { width: 100%; height: 80px; object-fit: cover; border-radius: 4px; display: block; background: var(--rule); }
+  .stray { font-size: 11px; margin-top: 3px; }
   .spec span { display: block; font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .reply { background: var(--reply); border-radius: 8px; padding: 6px 8px; margin: 6px 0; white-space: pre-wrap; }
   .spin { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--spin); border-top-color: var(--brown);
@@ -143,7 +144,11 @@
     const hint = " · highlight a place in the post first to send it as the place";
     const v = h("button", Object.assign({ title: "Identify with MycoMap Vision" + hint }, press("vision")));
     const c = h("button", Object.assign({ title: "Identify with Codex (reads the post text too)" + hint }, press("codex")));
-    shadow.append(h("div", { class: "bar" }, h("div", { class: "split" }, v, c)));
+    // Only on an observation with an ITS barcode.
+    const d = h("button", { title: "What this observation's DNA barcode is in MycoMap (looked up on this computer)",
+      onclick: (e) => { stop(e); act.clickTool(st, "dna", null); } });
+    const split = h("div", { class: "split" }, v, c);
+    shadow.append(h("div", { class: "bar" }, split));
     const bar = {
       host,
       update() {
@@ -151,6 +156,13 @@
         v.className = st.vision.status;
         c.textContent = toolLabel("Codex", st.codex);
         c.className = st.codex.status;
+        if (act.hasDna && act.hasDna(st)) {
+          d.textContent = toolLabel("DNA", st.dna);
+          d.className = st.dna.status;
+          if (!d.isConnected) split.append(d);
+        } else {
+          d.remove();
+        }
       },
     };
     bar.update();
@@ -178,6 +190,7 @@
       this.placeSec = h("div", {});
       this.placeNote = h("div", {}); // highlight lookup and other matches; redrawn without touching the editor
       this.dateSec = h("div", {});
+      this.dnaSec = h("div", { class: "sec" });
       this.visionSec = h("div", { class: "sec" });
       this.codexSec = h("div", { class: "sec" });
       this.title = h("span", { class: "title" }, /inaturalist/.test(location.hostname) ? "Vision" : "Facebook Vision");
@@ -188,7 +201,7 @@
         h("div", { class: "head" }, this.tagBtn, this.title, this.tagNote,
           h("button", { class: "b", onclick: () => act.openOptions(), title: "Settings" }, "⚙"),
           h("button", { class: "x", onclick: () => { if (act.closed) act.closed(this.st); this.hide(); }, title: "Close" }, "×")),
-        h("div", { class: "sec" }, this.metaSec, this.placeSec, this.dateSec), this.visionSec, this.codexSec);
+        h("div", { class: "sec" }, this.metaSec, this.placeSec, this.dateSec), this.dnaSec, this.visionSec, this.codexSec);
       shadow.append(this.box);
     }
 
@@ -235,6 +248,7 @@
 
     render() {
       this.renderMeta();
+      this.renderDna();
       this.renderVision();
       this.renderCodex();
     }
@@ -387,6 +401,81 @@
       }
       options.append(h("label", { class: "row muted" }, saveBox, "Add to my saved places"));
       return wrap;
+    }
+
+    // -------------------------------------------------- DNA barcode
+    renderDna() {
+      const st = this.st, act = this.act, t = st.dna;
+      const sec = this.dnaSec;
+      sec.replaceChildren();
+      sec.hidden = !(act.hasDna && act.hasDna(st));
+      if (sec.hidden) return;
+      sec.append(h("h3", {}, h("span", { class: "grow" }, "DNA barcode (ITS)"),
+        t.status === "running" ? h("span", { class: "spin" }) : null,
+        t.status === "error" && !t.setup ? h("button", { class: "b", onclick: () => act.runDna(st) }, "Try again") : null));
+      if (t.status === "running") sec.append(h("div", { class: "muted" }, t.phase || "Looking it up…"));
+      if (t.status === "error") {
+        sec.append(h("div", { class: "err" }, t.error));
+        if (t.setup) {
+          sec.append(h("div", { class: "muted" }, "Downloads MycoMap's validated sequences (about 45 MB) and, the first time, NCBI BLAST+ (about 300 MB). They take about 130 MB on disk."),
+            h("button", { class: "b", onclick: () => act.updateDna(st) }, "Download"));
+        }
+      }
+      if (t.status !== "done") return;
+      for (const r of t.results) sec.append(this.dnaResult(r, t.results.length > 1));
+      const version = t.results[0].version;
+      const old = Date.now() - Date.parse(version) > 30 * 86400e3;
+      sec.append(h("div", { class: "row muted" }, `MycoMap's validated sequences, ${version}`,
+        old ? h("button", { class: "b", onclick: () => act.updateDna(st) }, "Update") : null,
+        st.info.blastPage ? link(st.info.blastPage, "BLAST results on MycoMap") : null));
+    }
+
+    dnaResult(r, several) {
+      const name = (n) => (n.kind === "genus" ? n.name : h("i", {}, n.name));
+      const specimens = (n) => `${n} specimen${n === 1 ? "" : "s"}`;
+      const pct = (x) => `${x === 100 ? 100 : Math.min(99.9, x).toFixed(1)}%`;
+      // Each example: its observation, and the very sequence that matched (a specimen can have several).
+      const example = (x) => {
+        const [, site, id] = /^(inat|mo):(\d+)$/.exec(x.specimen || "") || [];
+        const seq = /^MM(\d+)$/.exec(x.mm || "");
+        const seqLink = (text) => link(`https://mycomap.org/sequences/${seq[1]}`, text);
+        if (!id) return seq ? seqLink(x.mm) : x.mm;
+        const obs = link((site === "mo" ? "https://mushroomobserver.org/" : "https://www.inaturalist.org/observations/") + id, site === "mo" ? `MO ${id}` : id);
+        return seq ? [obs, " (", seqLink("sequence"), ")"] : obs;
+      };
+      const examples = (n) => h("div", { class: "muted" }, n.votes > n.examples.length ? "Examples: " : "From: ",
+        n.examples.map((x, i) => [i ? ", " : "", example(x)]));
+      const list = (names, votes) => h("ul", {}, names.map((n) =>
+        h("li", {}, name(n), ` · ${votes ? specimens(n.votes) + ", best " : ""}${pct(n.identity)}`, examples(n))));
+      const box = h("div", {});
+      if (several) box.append(h("div", { class: "muted" }, `${r.field} (${r.length} bp)`));
+      if (r.status === "named") {
+        const kinds = { species: "species", provisional: "provisional name", group: "species group", genus: "genus only" };
+        box.append(h("div", { class: "answer" }, name(r), ` · ${kinds[r.kind] || r.kind}`),
+          h("div", { class: "muted" }, `${r.votes} of ${specimens(r.total)} matching at ${r.floor === 100 ? "100%" : `${r.floor}% or more, best ${pct(r.identity)}`}`));
+        if (r.floor < 99.5) box.append(h("div", { class: "warn" }, "Weaker match: nothing settled it at 99.5%, so this could be a close relative."));
+        box.append(examples(r));
+        // A few specimens under another genus's name are more likely a mislabelled or
+        // contaminant sequence than a real alternative: a footnote, not a candidate.
+        const genus = (n) => n.name.split(" ")[0];
+        const stray = (n) => genus(n) !== genus(r) && n.votes * 5 <= r.votes;
+        const rivals = r.others.filter((n) => !stray(n));
+        if (rivals.length) box.append(h("div", { class: "muted" }, "Also matching:"), list(rivals, true));
+        for (const n of r.others.filter(stray)) {
+          box.append(h("div", { class: "muted stray" }, `Probably mislabelled or contaminated: ${specimens(n.votes)} filed as `, name(n), " · ",
+            n.examples.map((x, i) => [i ? ", " : "", example(x)])));
+        }
+      } else if (r.status === "mixed") {
+        box.append(h("div", { class: "answer" }, "No single name"),
+          h("div", { class: "muted" }, "It matches more than one name at 99% or more, so this barcode can't tell them apart:"), list(r.others, true));
+      } else {
+        box.append(h("div", { class: "answer" }, "Nothing in MycoMap at 99% or more"));
+        if (r.others.length) box.append(h("div", { class: "muted" }, "Closest:"), list(r.others, false));
+      }
+      if (r.own.length) {
+        box.append(h("div", { class: "muted" }, "MycoMap has this observation validated as ", r.own.map((n, i) => [i ? ", " : "", h("i", {}, n)]), " (not counted above)."));
+      }
+      return box;
     }
 
     // -------------------------------------------------- Vision
