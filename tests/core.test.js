@@ -39,20 +39,20 @@ function setup(site, stored) {
   return { w, core, st, vision, connects, post, storageChanged };
 }
 
-test("a date changed while Vision runs is sent in a second request, and only its answer is kept", async () => {
+test("a place changed while Vision runs is sent in a second request, and only its answer is kept", async () => {
   const { core, st, vision } = setup();
   core.act.runVision(st);
   await tick();
   assert.equal(vision.length, 1);
-  assert.equal(vision[0].msg.date, "2026-12-01");
+  assert.equal(vision[0].msg.place, null);
 
-  core.act.setDate(st, "2026-11-20");
+  core.act.setPlace(st, { label: "Marin", lat: 38, lng: -122.6 });
   assert.equal(vision.length, 1, "no second request while the first is out");
   vision[0].resolve({ ok: true, data: { answer: "old" } });
   await tick();
   await tick();
   assert.equal(vision.length, 2, "re-run after the first answer");
-  assert.equal(vision[1].msg.date, "2026-11-20");
+  assert.equal(vision[1].msg.place.label, "Marin");
   assert.equal(vision[1].msg.postId, "fb:1", "same client_ref, so not charged twice");
   assert.equal(st.vision.status, "running", "the stale answer isn't shown as done");
 
@@ -193,6 +193,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 test("Codex's re-read moving the place or date re-runs the Vision answer shown", async () => {
   const { now, site } = movingSite();
   const { w, core, st, vision } = setup(site);
+  st.info.site = "inat"; // a Facebook post's date is always today
   try {
     core.act.clickTool(st, "vision"); // opens the card and runs Vision
     await wait(10);
@@ -310,4 +311,41 @@ test("Place accepts direct typing, survives a refresh and selects the current va
   } finally {
     w.close();
   }
+});
+
+test("the × in the Place box clears typed text, or the post's place", async () => {
+  const { w, core, st } = setup();
+  try {
+    core.showCard(st);
+    const root = cardRoot(w.document.querySelector("fbv-card"));
+    const field = () => root.querySelector('input[aria-label="Place"]');
+    const x = () => root.querySelector(".field .clear");
+    field().value = "Santa";
+    x().click();
+    assert.equal(field().value, "");
+    assert.equal(root.activeElement, field(), "ready to type another");
+
+    await core.act.setPlace(st, { label: "Marin", lat: 38, lng: -122.6, source: "typed" });
+    assert.equal(field().value, "Marin");
+    x().click();
+    assert.equal(st.place, null);
+    assert.equal(field().value, "");
+    assert.equal(root.activeElement, field());
+    assert.ok(![...root.querySelectorAll("button")].some((b) => b.textContent === "Clear"));
+    assert.equal(root.querySelector('input[type="date"]'), null, "no date field");
+  } finally {
+    w.close();
+  }
+});
+
+test("a Facebook post goes with today's date, whatever its own; an observation with its own", async () => {
+  const { w, core, st, vision } = setup();
+  st.date = "2020-01-01"; // a tab left open since then
+  core.act.runVision(st);
+  await tick();
+  assert.equal(vision[0].msg.date, w.FBVCore.today());
+  const obs = core.newState({ postId: "inat:1", site: "inat", photos: ["a"], date: "2026-07-04", text: "", comments: [] }, null);
+  core.act.runVision(obs);
+  await tick();
+  assert.equal(vision[1].msg.date, "2026-07-04");
 });

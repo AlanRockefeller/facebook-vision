@@ -48,9 +48,14 @@
   button.b:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
   button.b:hover { background: var(--btn-hover); }
   button.b.primary { background: var(--brown); color: var(--on-brown); border-color: var(--brown); }
-  input[type=text], input[type=date] { font-size: 12.5px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px;
-                                       background: var(--input-bg); color: var(--text); }
-  input[type=text] { flex: 1; min-width: 160px; }
+  .field { position: relative; display: flex; flex: 1; min-width: 160px; }
+  input[type=text] { font-size: 12.5px; padding: 3px 24px 3px 6px; border: 1px solid var(--border); border-radius: 6px;
+                     background: var(--input-bg); color: var(--text); flex: 1; min-width: 0; }
+  .field .clear { all: unset; cursor: pointer; position: absolute; right: 2px; top: 0; bottom: 0; width: 20px;
+                  display: flex; align-items: center; justify-content: center; font-size: 16px; color: var(--muted); }
+  .field .clear:hover { color: var(--text); }
+  .field .clear:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; border-radius: 6px; }
+  .field input:placeholder-shown + .clear { display: none; } /* nothing to clear */
   .picks { display: flex; flex-direction: column; gap: 3px; margin: 4px 0; }
   .picks button.b { white-space: normal; border-radius: 6px; text-align: left; }
   .answer { font-size: 15px; font-weight: 700; margin: 2px 0 6px; }
@@ -189,7 +194,6 @@
       this.metaSec = h("div", {});
       this.placeSec = h("div", {});
       this.placeNote = h("div", {}); // highlight lookup and other matches; redrawn without touching the editor
-      this.dateSec = h("div", {});
       this.dnaSec = h("div", { class: "sec" });
       this.visionSec = h("div", { class: "sec" });
       this.codexSec = h("div", { class: "sec" });
@@ -201,7 +205,7 @@
         h("div", { class: "head" }, this.tagBtn, this.title, this.tagNote,
           h("button", { class: "b", onclick: () => act.openOptions(), title: "Settings" }, "⚙"),
           h("button", { class: "x", onclick: () => { if (act.closed) act.closed(this.st); this.hide(); }, title: "Close" }, "×")),
-        h("div", { class: "sec" }, this.metaSec, this.placeSec, this.dateSec), this.dnaSec, this.visionSec, this.codexSec);
+        h("div", { class: "sec" }, this.metaSec, this.placeSec), this.dnaSec, this.visionSec, this.codexSec);
       shadow.append(this.box);
     }
 
@@ -253,7 +257,7 @@
       this.renderCodex();
     }
 
-    // -------------------------------------------------- photos, place, date
+    // -------------------------------------------------- photos, place
     renderMeta() {
       const st = this.st, act = this.act;
       const info = st.info;
@@ -288,7 +292,7 @@
 
       // place
       const p = st.place;
-      // Leave an in-progress lookup and its focus intact during photo/date refreshes.
+      // Leave an in-progress lookup and its focus intact during photo refreshes.
       const placeKey = JSON.stringify(p);
       if (this.placePost !== st || this.displayedPlace !== placeKey) {
         this.placePost = st;
@@ -296,13 +300,6 @@
         this.placeSec.replaceChildren(this.placeEditor(), this.placeNote);
       }
       this.placeNote.replaceChildren(...this.placeNoteParts());
-
-      // date
-      const date = h("input", { type: "date", value: st.date || "" });
-      date.addEventListener("change", () => act.setDate(st, date.value || null));
-      this.dateSec.replaceChildren(h("div", { class: "row" }, h("span", { class: "lbl" }, "Date"), date,
-        h("span", { class: "muted" }, st.date ? ({ post: "(post date)", observed: "(observed)", today: "(today)" }[st.dateFrom] || "") : "(none: not sent)"),
-        !st.date ? h("button", { class: "b", onclick: () => act.setDate(st, today()) }, "Today") : null));
     }
 
     // The highlight's lookup, or the other matches it found.
@@ -335,11 +332,21 @@
       const p = st.place;
       const input = h("input", { type: "text", "aria-label": "Place", value: p ? p.label : "", placeholder: "Place name, or lat, lng" });
       const options = h("div", { hidden: true });
-      const row = h("div", { class: "row" }, h("span", { class: "lbl" }, "Place"), input);
+      // The × empties the box, and with it the post's place if it has one.
+      const clear = () => {
+        if (st.place) {
+          act.clearPlace(st); // redraws the editor
+        } else {
+          input.value = "";
+          input.dispatchEvent(new Event("input")); // drops a lookup and its matches
+        }
+        this.placeSec.querySelector("input[type=text]").focus();
+      };
+      const row = h("div", { class: "row" }, h("span", { class: "lbl" }, "Place"), h("span", { class: "field" }, input,
+        h("button", { class: "clear", type: "button", title: "Clear", "aria-label": "Clear place", onclick: clear }, "×")));
       if (p) {
         const sources = { group: "group default", typed: "you", saved: "saved", codex: "from Codex", coords: "coordinates", inat: "observation", highlight: "from your highlight" };
-        row.append(h("span", { class: "muted" }, `(${sources[p.source] || p.source})`),
-          h("button", { class: "b", onclick: () => act.clearPlace(st) }, "Clear"));
+        row.append(h("span", { class: "muted" }, `(${sources[p.source] || p.source})`));
         if (p.source === "group" && st.info.groupId) {
           row.append(h("button", { class: "b", onclick: () => act.forgetGroupPlace(st) }, "Stop using for this group"));
         }
@@ -596,12 +603,6 @@
     const lat = Number(m[1]), lng = Number(m[2]);
     if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
     return { lat, lng };
-  }
-
-  function today() {
-    const d = new Date();
-    const p = (n) => String(n).padStart(2, "0");
-    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
   }
 
   // ------------------------------------------------------------ dark pages

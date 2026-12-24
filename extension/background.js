@@ -149,8 +149,27 @@ async function visionUsage(key) {
 
 // ------------------------------------------------------------------ geocoding
 
+const US_STATES = {
+  AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California",
+  CO: "Colorado", CT: "Connecticut", DE: "Delaware", DC: "District of Columbia", FL: "Florida",
+  GA: "Georgia", HI: "Hawaii", ID: "Idaho", IL: "Illinois", IN: "Indiana",
+  IA: "Iowa", KS: "Kansas", KY: "Kentucky", LA: "Louisiana", ME: "Maine",
+  MD: "Maryland", MA: "Massachusetts", MI: "Michigan", MN: "Minnesota", MS: "Mississippi",
+  MO: "Missouri", MT: "Montana", NE: "Nebraska", NV: "Nevada", NH: "New Hampshire",
+  NJ: "New Jersey", NM: "New Mexico", NY: "New York", NC: "North Carolina", ND: "North Dakota",
+  OH: "Ohio", OK: "Oklahoma", OR: "Oregon", PA: "Pennsylvania", RI: "Rhode Island",
+  SC: "South Carolina", SD: "South Dakota", TN: "Tennessee", TX: "Texas", UT: "Utah",
+  VT: "Vermont", VA: "Virginia", WA: "Washington", WV: "West Virginia", WI: "Wisconsin",
+  WY: "Wyoming",
+};
+
 async function geocode(q) {
-  const url = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q=" + encodeURIComponent(q);
+  // Two letters are probably a US state. Asked for as a state, since a plain search
+  // for "New York" or "Washington" can put the city first.
+  const abbr = String(q).trim().toUpperCase();
+  const state = Object.hasOwn(US_STATES, abbr) ? US_STATES[abbr] : null;
+  const url = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&" +
+    (state ? "country=United%20States&state=" + encodeURIComponent(state) : "q=" + encodeURIComponent(q));
   // The page stops waiting after 8 s; end the request then too, so stalled ones don't pile up.
   const r = await fetch(url, { credentials: "omit", headers: { "Accept-Language": "en" }, signal: AbortSignal.timeout(8000) });
   if (!r.ok) return { ok: false, error: `OpenStreetMap lookup failed (HTTP ${r.status}).` };

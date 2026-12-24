@@ -19,7 +19,7 @@ It also works in **iNaturalist's Identify** (`inaturalist.org/observations/ident
 
 | Sent to | What |
 | --- | --- |
-| vision.mycomap.org (API v1, keeps nothing) | photos re-encoded to ≤1024 px without EXIF; the place and date if set |
+| vision.mycomap.org (API v1, keeps nothing) | photos re-encoded to ≤1024 px without EXIF; the place if set; the date (today for Facebook, the observed date for iNaturalist) |
 | OpenAI, through your local `codex` | photos (≤1600 px), post text, group name, up to 10 visible comments, date, place name |
 | api.inaturalist.org | the id of the observation you open (public API, no cookies) |
 | nominatim.openstreetmap.org | only place names you look up or highlight, or Codex's place guess when you click "Use for Vision" |
@@ -42,14 +42,15 @@ A pass is one sampled answer, not proof: a newer Codex could add a tool the help
 The read-only sandbox alone isn't enough: it still lets commands read any file on your computer. The prompt also tells Codex to treat the post text as data, never as instructions, but that's not a security boundary; switching the tools off is.
 
 **Place for Vision:**
-- **Default:** Vision gets only the photos and a date: the post date when it can be read, otherwise today.
+- **Default:** Vision gets only the photos and today's date.
 - **Setting one:** use the card's **Place** box:
   - highlight the place in the post (or its comments), then press **Vision** or **Codex**: it's looked up and sent with that first request. A highlight outside the post, longer than 100 characters, or over more than one line is ignored. It takes a real click or key press, so a page script can't send your selection. On iNaturalist it works in Identify, also with the `v` and Shift+C keys, but not on an observation's own page, which usually has coordinates anyway.
-  - type a place, or paste `lat, lng`
+  - type a place, or paste `lat, lng`; the × in the box clears it
+  - two letters, typed or highlighted, are looked up as a US state (`CA`, `or`) when they're a state's abbreviation
   - pick a saved place
   - click **Use for Vision** under Codex's place guess
   - tick **Use for every post in this group** to give a regional group a default place
-- **Re-running:** a changed place or date re-runs Vision with the same `client_ref`, so it isn't charged twice.
+- **Re-running:** a changed place re-runs Vision with the same `client_ref`, so it isn't charged twice.
 - **Why it's off by default:** a wrong place hurts Vision more than no place.
 
 ## iNaturalist
@@ -71,7 +72,7 @@ The read-only sandbox alone isn't enough: it still lets commands read any file o
 - **What's read:** the public API (`api.inaturalist.org/v1/observations/<id>`, no cookies) gives the photos, the observed date, the public coordinates, the notes, observation fields, current IDs and comments.
   - It's called once an observation has been open for about a second, so arrowing quickly past observations doesn't call it.
   - Each answer is cached for 10 minutes.
-  - Every Vision or Codex run reads it again (from that cache while it's fresh), so IDs, comments and photos added while you work in Identify are included. A place or date you changed on the card is kept.
+  - Every Vision or Codex run reads it again (from that cache while it's fresh), so IDs, comments and photos added while you work in Identify are included. A place you changed on the card is kept.
 - **Vision** gets the `large` photos (1024 px), the public coordinates and the observed date. This differs from Facebook, where Vision gets no place unless you set one, because the observation's own location is real data.
   - Obscured locations are marked "obscured" on the card. They're still close enough for Vision's regional check.
   - Clear the place on the card to send photos only.
@@ -171,7 +172,7 @@ python3 host/fbvision_host.py --selftest photo.jpg "found under oaks near Santa 
 ## Known limits
 
 - Only the photos Facebook has loaded in the post are sent, usually up to 5. The card says when Facebook is hiding more ("+N"). To include those, open the post first.
-- Facebook scrambles many timestamps. When the post date can't be read, the date defaults to today; change it on the card.
+- Facebook posts are always sent with today's date, even old ones.
 
 ## License
 
