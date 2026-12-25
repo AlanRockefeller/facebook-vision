@@ -85,7 +85,7 @@
   let skipAhead = true; // setting
   const queue = new Map(); // obs id -> { st, starting, readyAt }: skipped, its answer not seen yet
   let readyCount = 0; // orders answers by when they came
-  let detour = null; // { id, resume, last }: an answer opened out of order; resume: the id to go on with (null: page done)
+  let detour = null; // { id, resume, last, seen }: an answer opened out of order; resume: the id to go on with (null: page done); seen: the answers opened since leaving off
   let held = null; // the last observation, where → has already said it's waiting
   let ourClick = false; // a ‹, › or tile we press ourselves
   let runningWanted = false;
@@ -151,8 +151,11 @@
     const { ready, waiting } = queued(cur.id, order);
     const from = detour && detour.id === cur.id ? detour : null; // looking at an answer that came back
     if (ready.length) {
-      const back = from || { resume: at + 1 < order.length ? order[at + 1] : null, last: order[order.length - 1] };
-      return { go: ready[0], detour: { id: ready[0], resume: back.resume, last: back.last } };
+      const back = from || { resume: order[at + 1] || null, last: order[order.length - 1], seen: [] };
+      const seen = [...back.seen, ready[0]];
+      let { resume } = back;
+      while (seen.includes(resume)) resume = order[order.indexOf(resume) + 1] || null; // its turn is now
+      return { go: ready[0], detour: { id: ready[0], resume, last: back.last, seen } };
     }
     if (from && order.includes(from.resume)) return { go: from.resume, detour: null };
     const atEnd = from ? from.resume === null : at === order.length - 1;

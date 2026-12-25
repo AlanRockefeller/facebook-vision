@@ -284,6 +284,37 @@ test("an answer left by ‹, ← or a tile, then opened again, goes on as usual,
   }
 });
 
+test("answers that are also next in line aren't opened twice", async () => {
+  const { w, press, at, right, answer, v } = await setup();
+  try {
+    right();
+    await v(); // 2
+    await v(); // 3
+    for (let i = 0; i < 3; i++) press("ArrowLeft");
+    assert.equal(at(), "1");
+    await answer("3");
+    await answer("2");
+    assert.equal(right(), "3");
+    assert.equal(right(), "2");
+    assert.equal(right(), "4", "both have been seen");
+  } finally {
+    w.close();
+  }
+
+  const b = await setup();
+  try {
+    b.right(); b.right(); b.right();
+    await b.v(); // 4, the last: stays there
+    b.press("ArrowLeft");
+    await b.answer("4");
+    assert.equal(b.right(), "4");
+    b.right();
+    assert.equal(b.page.finished, true, "the last one, once");
+  } finally {
+    b.w.close();
+  }
+});
+
 test("turned off while a run is going: → is iNaturalist's own, and the answer is still on its observation", async () => {
   const { w, press, at, right, answer, v, card, note, setting } = await setup();
   try {
