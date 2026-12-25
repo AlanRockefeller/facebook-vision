@@ -34,6 +34,29 @@
     st.date = r.info.date || null;
   }
 
+  // A name's copy icon: put it in the ID form, which Identify opens first if need be.
+  // On an observation's own page the form is filled only if its tab is open.
+  let fillPress = 0; // only the latest press may write
+  async function fillName(st, name) {
+    const press = ++fillPress;
+    const shownNow = () => {
+      const cur = Inat.currentObservation(document, location);
+      return cur && `inat:${cur.id}` === st.id ? cur : null;
+    };
+    let cur = shownNow();
+    if (!cur) return;
+    if (cur.modal && !Inat.idFormShown(cur.modal)) {
+      if (!Inat.openIdForm(cur.modal)) return;
+      for (let i = 0; i < 20 && !Inat.idFormShown(cur.modal); i++) {
+        await new Promise((r) => setTimeout(r, 50));
+        cur = shownNow();
+        if (!cur || !cur.modal || press !== fillPress) return;
+      }
+      if (!Inat.idFormShown(cur.modal)) return;
+    }
+    Inat.fillTaxonName(cur.modal || document, name);
+  }
+
   const core = window.FBVCore.makeCore({
     // A highlight counts only inside Identify's modal while it shows this
     // observation (React reuses the modal). On an observation's own page it's off.
@@ -46,8 +69,195 @@
     cardParent: () => (current && current.modal) || document.body,
     reload,
     tag,
+    fillName,
+    changed: (st) => queueChanged(st),
+    barNote: (st) => queueNote(st),
   });
   const { posts, act } = core;
+
+  // ------------------------------------------------------------ skipping ahead
+
+  // Starting Vision or Codex in Identify moves on to the next observation. The run
+  // carries on, and once it has an answer the next → (or ›) opens that observation;
+  // the → after that goes on from where you left off. Nothing moves without a press.
+  // iNaturalist's own list isn't touched: a jump is a click on the observation's
+  // tile in the grid behind the modal, and without that tile everything is as usual.
+  let skipAhead = true; // setting
+  const queue = new Map(); // obs id -> { st, starting, readyAt }: skipped, its answer not seen yet
+  let readyCount = 0; // orders answers by when they came
+  let detour = null; // { id, resume, last }: an answer opened out of order; resume: the id to go on with (null: page done)
+  let held = null; // the last observation, where → has already said it's waiting
+  let ourClick = false; // a › we press ourselves
+  let runningWanted = false;
+
+  browser.storage.local.get(["skipAhead"]).then((s) => { skipAhead = s.skipAhead !== false; });
+  browser.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes.skipAhead) skipAhead = changes.skipAhead.newValue !== false;
+  });
+
+  const busy = (e) => e.starting > 0 || e.st.vision.status === "running" || e.st.codex.status === "running";
+
+  function queueChanged(st) {
+    const id = st.info.obsId;
+    const e = queue.get(id);
+    if (e) {
+      if (busy(e)) e.readyAt = 0;
+      else if (st.vision.status === "idle" && st.codex.status === "idle") queue.delete(id); // cancelled: nothing to come back to
+      else if (!e.readyAt) e.readyAt = ++readyCount;
+      seeAnswer();
+    }
+    if (shown && shown.st !== st) shown.bar.update();
+  }
+
+  // An answer on the observation you're looking at needn't come back.
+  function seeAnswer() {
+    const cur = Inat.currentObservation(document, location);
+    const e = cur && queue.get(cur.id);
+    if (e && !busy(e)) queue.delete(cur.id);
+  }
+
+  // What's queued on this page of results: answers ready elsewhere (oldest first), and runs still going.
+  function queued(curId, order) {
+    const here = [...queue].filter(([id]) => order.includes(id));
+    return {
+      ready: here.filter(([id, e]) => id !== curId && e.readyAt).sort((a, b) => a[1].readyAt - b[1].readyAt).map(([id]) => id),
+      waiting: here.filter(([, e]) => busy(e)).length,
+    };
+  }
+
+  function queueNote(st) {
+    if (!queue.size) return "";
+    const id = st.info.obsId;
+    const { ready, waiting } = queued(id, Inat.gridTiles(document).map((t) => t.id));
+    const answers = (n) => `${n} answer${n === 1 ? "" : "s"}`;
+    if (ready.length) return `${answers(ready.length)} ready: press →`;
+    if (!waiting) return "";
+    return held === id ? `Waiting for ${answers(waiting)}. → again moves on.` : `${waiting} running`;
+  }
+
+  // Where → goes from here: { go: id }, { hold }, { finish }, or null for
+  // iNaturalist's own next.
+  function nextStep(cur) {
+    const order = Inat.gridTiles(document).map((t) => t.id);
+    const at = order.indexOf(cur.id);
+    if (at < 0) return null;
+    const { ready, waiting } = queued(cur.id, order);
+    const from = detour && detour.id === cur.id ? detour : null; // looking at an answer that came back
+    if (ready.length) {
+      const back = from || { resume: at + 1 < order.length ? order[at + 1] : null, last: order[order.length - 1] };
+      return { go: ready[0], detour: { id: ready[0], resume: back.resume, last: back.last } };
+    }
+    if (from && order.includes(from.resume)) return { go: from.resume, detour: null };
+    const atEnd = from ? from.resume === null : at === order.length - 1;
+    if (atEnd && waiting && held !== cur.id) return { hold: true };
+    if (from && atEnd && order.includes(from.last)) return { finish: from.last };
+    return null;
+  }
+
+  function clickNext(modal) {
+    const { next } = Inat.navButtons(modal);
+    if (!next) return;
+    ourClick = true;
+    try {
+      next.click();
+    } finally {
+      ourClick = false;
+    }
+  }
+
+  function openTile(id, modal) {
+    const tile = Inat.gridTiles(document).find((t) => t.id === id);
+    if (!tile) return;
+    // Unlike the arrows, a tile leaves a half-typed comment in the box, where it
+    // would sit on the wrong observation. ‹ empties it, and never ends the page.
+    const { prev } = Inat.navButtons(modal);
+    if (prev) prev.click();
+    // The tile is a link to a new tab; iNaturalist stops that, and so do we.
+    const noTab = (e) => e.preventDefault();
+    window.addEventListener("click", noTab, { once: true });
+    tile.link.click();
+    window.removeEventListener("click", noTab);
+  }
+
+  function take(step, cur) {
+    if (step.hold) {
+      held = cur.id;
+      if (shown) shown.bar.update();
+      return;
+    }
+    if (step.finish) {
+      detour = null;
+      openTile(step.finish, cur.modal);
+      const now = Inat.currentObservation(document, location);
+      if (now && now.modal) clickNext(now.modal); // iNaturalist's "finished" box
+    } else {
+      detour = step.detour;
+      openTile(step.go, cur.modal);
+    }
+    moved();
+  }
+
+  // Show the new observation's button and card now, not at the next scan.
+  function moved() {
+    held = null;
+    seeAnswer();
+    if (!runningWanted) scan();
+  }
+
+  // Can we leave this observation and come back to it?
+  function canSkip(cur) {
+    if (!cur || !cur.modal) return false;
+    const { prev, next } = Inat.navButtons(cur.modal);
+    return !!(prev && next) && Inat.gridTiles(document).some((t) => t.id === cur.id);
+  }
+
+  // The button and the keys. (Run on the card stays on the observation.)
+  const clickTool = act.clickTool;
+  act.clickTool = async (st, tool, highlight) => {
+    const id = st.info.obsId;
+    const starts = tool !== "dna" && (st[tool].status === "idle" || st[tool].status === "error");
+    const cur = Inat.currentObservation(document, location);
+    const here = !!cur && cur.id === id;
+    // Not here any more: the second of two keys pressed before it loaded.
+    if (!skipAhead || !starts || !(here ? canSkip(cur) : queue.has(id))) return clickTool(st, tool, highlight);
+    const e = queue.get(id) || { st, starting: 0, readyAt: 0 };
+    queue.set(id, e);
+    e.starting++; // a highlighted place is looked up before the run starts
+    e.readyAt = 0;
+    const started = clickTool(st, tool, highlight).finally(() => {
+      e.starting--;
+      queueChanged(st);
+    });
+    if (here) {
+      const step = nextStep(cur);
+      if (!step) {
+        clickNext(cur.modal);
+        moved();
+      } else if (!step.hold) {
+        take(step, cur);
+      } // the last one, with nothing else ready: stay on it
+    }
+    return started;
+  };
+
+  // → (Identify acts on its keyup) and the › button.
+  function onNext(e) {
+    const cur = Inat.currentObservation(document, location);
+    if (!cur || !cur.modal || !queue.size && !(detour && detour.id === cur.id)) return;
+    const step = nextStep(cur);
+    if (!step) return;
+    e.stopPropagation();
+    e.preventDefault();
+    take(step, cur);
+  }
+  window.addEventListener("keyup", (e) => {
+    if (e.key !== "ArrowRight" || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || typing(e)) return;
+    onNext(e);
+  }, true);
+  window.addEventListener("click", (e) => {
+    if (ourClick || !e.target.closest || !e.target.closest(".ObservationModal .nav-buttons .nav-button.next")) return;
+    onNext(e);
+  }, true);
 
   function load(id) {
     if (loading.has(id)) return;
@@ -98,6 +308,8 @@
       wanted = null;
       return removeBar();
     }
+    if (held !== current.id) held = null;
+    seeAnswer();
     const st = posts.get(`inat:${current.id}`);
     if (wanted && wanted.id !== current.id) wanted = null; // moved on before it loaded
     if (!st) {
@@ -129,7 +341,14 @@
     if (wanted) {
       const { tools } = wanted;
       wanted = null;
-      for (const { tool, highlight } of tools.values()) act.clickTool(st, tool, highlight);
+      runningWanted = true;
+      try {
+        for (const { tool, highlight } of tools.values()) act.clickTool(st, tool, highlight);
+      } finally {
+        runningWanted = false;
+      }
+      const now = Inat.currentObservation(document, location);
+      if (!now || now.id !== current.id) return scan(); // skipped ahead
     }
     const cardSt = core.cardState();
     if (cardSt !== st) {

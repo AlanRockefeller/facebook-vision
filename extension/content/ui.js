@@ -9,7 +9,9 @@
   /* The page is dark (its own dark mode, or an extension such as Dark Reader). */
   :host(.fbv-dark) { --edge: #7a6646; --cream: #2b2620; --brown: #e3c999; --cream-hover: #3a3229; --running: #e0c060; --ok: #7fd197; --error: #ff8a80; --text: #e4e6eb; --border: #4a4d52; --head-edge: #4a4136; --muted: #a8abb0; --rule: #34373b; --thumb-edge: #4a4d52; --btn: #3a3b3c; --btn-hover: #4a4b4d; --note: #e8b65a; --warn-bg: #3d3418; --warn-edge: #7a6420; --bad-bg: #4a2222; --bad-edge: #8a3a3a; --reply: #303236; --spin: #7a6646; --link: #8ab4f8; --bg: #242526; --on-brown: #1c1a17; --input-bg: #3a3b3c; color-scheme: dark; }
   * { box-sizing: border-box; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
-  .bar { display: flex; justify-content: flex-end; padding: 4px 12px; }
+  .bar { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 4px 12px; }
+  .barnote { font-size: 12px; color: var(--muted); }
+  .barnote:empty { display: none; }
   .split { display: inline-flex; border: 1px solid var(--edge); border-radius: 16px; overflow: hidden; background: var(--cream); }
   .split button { all: unset; cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--brown); padding: 4px 11px; line-height: 18px; }
   .split button + button { border-left: 1px solid var(--edge); }
@@ -59,6 +61,15 @@
   .field:not(.applied) input:placeholder-shown + .clear { display: none; }
   .picks { display: flex; flex-direction: column; gap: 3px; margin: 4px 0; }
   .picks button.b { white-space: normal; border-radius: 6px; text-align: left; }
+  /* The copy icon left of a name. */
+  .cp { all: unset; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px;
+        margin-right: 4px; vertical-align: -3px; border-radius: 3px; color: var(--muted); font: bold 12px/16px sans-serif; }
+  .cp:hover { color: var(--text); background: var(--btn-hover); }
+  .cp:focus-visible { outline: 2px solid var(--link); }
+  .cp.ok { color: var(--ok); }
+  .cp.failed { color: var(--error); }
+  a.tx { color: inherit; text-decoration: none; }
+  a.tx:hover, a.tx:focus-visible { color: var(--link); text-decoration: underline; }
   .answer { font-size: 15px; font-weight: 700; margin: 2px 0 6px; }
   .answer i, .name i { font-style: italic; }
   table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
@@ -115,6 +126,35 @@
     return h("a", { href, target: "_blank", rel: "noopener noreferrer" }, text);
   }
 
+  // iNaturalist's page for a name. Its /taxa/Genus_species address cuts a name at
+  // the first "." and takes nothing odd, so "sp. 'CA01'" and the like go to its search.
+  function taxonUrl(name) {
+    const n = String(name).trim().replace(/\s+/g, " ");
+    return "https://www.inaturalist.org/taxa/" +
+      (/^[A-Z][a-z-]+( [a-z-]+){0,2}$/.test(n) ? n.replace(/ /g, "_") : "search?q=" + encodeURIComponent(n));
+  }
+
+  function taxonLink(name) {
+    const a = link(taxonUrl(name), name);
+    a.className = "tx";
+    a.title = "Open on iNaturalist";
+    // A click leaves the focus where it is: with it in the card, Identify's keys would stop working.
+    a.addEventListener("mousedown", (e) => { if (e.button === 0) e.preventDefault(); });
+    return a;
+  }
+
+  function copyIcon() {
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg");
+    for (const [k, v] of Object.entries({ viewBox: "0 0 16 16", width: 12, height: 12, fill: "none", stroke: "currentColor", "stroke-width": 1.5, "aria-hidden": "true" })) svg.setAttribute(k, v);
+    for (const d of ["M5.5 5.5h8v8h-8z", "M10.5 5.5v-3h-8v8h3"]) {
+      const p = document.createElementNS(NS, "path");
+      p.setAttribute("d", d);
+      svg.append(p);
+    }
+    return svg;
+  }
+
   // ------------------------------------------------------------ split button
 
   function toolLabel(name, t) {
@@ -154,10 +194,13 @@
     const d = h("button", { title: "What this observation's DNA barcode is in MycoMap (looked up on this computer)",
       onclick: (e) => { stop(e); act.clickTool(st, "dna", null); } });
     const split = h("div", { class: "split" }, v, c);
-    shadow.append(h("div", { class: "bar" }, split));
+    const note = h("span", { class: "barnote", role: "status" });
+    shadow.append(h("div", { class: "bar" }, note, split));
     const bar = {
       host,
       update() {
+        const text = (act.barNote && act.barNote(st)) || "";
+        if (note.textContent !== text) note.textContent = text;
         v.textContent = toolLabel("Vision", st.vision);
         v.className = st.vision.status;
         c.textContent = toolLabel("Codex", st.codex);
@@ -256,6 +299,30 @@
       this.renderDna();
       this.renderVision();
       this.renderCodex();
+    }
+
+    // The icon left of a name: copies it and, on iNaturalist, puts it in the open ID form.
+    copyBtn(name) {
+      const st = this.st;
+      const title = st.info.site === "inat" ? "Copy this name and put it in the ID form" : "Copy this name";
+      const b = h("button", { class: "cp", type: "button", title, "aria-label": `Copy ${name}` }, copyIcon());
+      // The press leaves the focus where it is: leaving iNaturalist's name box empties it.
+      b.addEventListener("mousedown", (e) => e.preventDefault());
+      let timer;
+      b.addEventListener("click", async (e) => {
+        stop(e);
+        const ok = await this.act.copyName(st, name);
+        clearTimeout(timer);
+        b.className = ok ? "cp ok" : "cp failed";
+        b.title = ok ? "Copied" : "Couldn't copy";
+        b.replaceChildren(ok ? "✓" : "!");
+        timer = setTimeout(() => {
+          b.className = "cp";
+          b.title = title;
+          b.replaceChildren(copyIcon());
+        }, 1200);
+      });
+      return b;
     }
 
     // -------------------------------------------------- photos, place
@@ -440,7 +507,7 @@
     }
 
     dnaResult(r, several) {
-      const name = (n) => (n.kind === "genus" ? n.name : h("i", {}, n.name));
+      const name = (n) => [this.copyBtn(n.name), n.kind === "genus" ? taxonLink(n.name) : h("i", {}, taxonLink(n.name))];
       const specimens = (n) => `${n} specimen${n === 1 ? "" : "s"}`;
       const pct = (x) => `${x === 100 ? 100 : Math.min(99.9, x).toFixed(1)}%`;
       // Each example: its observation, and the very sequence that matched (a specimen can have several).
@@ -482,7 +549,7 @@
         if (r.others.length) box.append(h("div", { class: "muted" }, "Closest:"), list(r.others, false));
       }
       if (r.own.length) {
-        box.append(h("div", { class: "muted" }, "MycoMap has this observation validated as ", r.own.map((n, i) => [i ? ", " : "", h("i", {}, n)]), " (not counted above)."));
+        box.append(h("div", { class: "muted" }, "MycoMap has this observation validated as ", r.own.map((n, i) => [i ? ", " : "", this.copyBtn(n), h("i", {}, taxonLink(n))]), " (not counted above)."));
       }
       return box;
     }
@@ -517,12 +584,12 @@
       const v = FBVVision.view(t.data);
       if (v.verdict) sec.append(h("div", { class: v.verdict.level }, v.verdict.text));
       sec.append(h("div", { class: "answer" }, v.answer
-        ? [h("i", {}, v.answer.name), ` · ${v.answer.rank} · ${v.answer.pct}%`]
+        ? [this.copyBtn(v.answer.name), h("i", {}, taxonLink(v.answer.name)), ` · ${v.answer.rank} · ${v.answer.pct}%`]
         : "No confident answer"));
       const table = (title, rows) => rows.length ? [
         h("div", { class: "muted" }, title),
         h("table", {}, rows.map((r) => h("tr", { class: r.confident ? "conf" : "" },
-          h("td", { class: "n" }, r.name, r.note ? h("div", { class: "note" }, r.note) : null),
+          h("td", { class: "n" }, this.copyBtn(r.name), taxonLink(r.name), r.note ? h("div", { class: "note" }, r.note) : null),
           h("td", { class: "p" }, r.pct == null ? "" : `${r.pct}%`),
           h("td", { class: "muted r" }, r.refs != null ? `${r.refs} refs` : "")))),
       ] : null;
@@ -570,7 +637,7 @@
       }
       const d = t.data || {};
       sec.append(h("div", { class: "answer" }, d.name
-        ? [h("i", {}, d.name), d.rank ? ` · ${d.rank}` : "", d.common_name ? ` · ${d.common_name}` : ""]
+        ? [this.copyBtn(d.name), h("i", {}, taxonLink(d.name)), d.rank ? ` · ${d.rank}` : "", d.common_name ? ` · ${d.common_name}` : ""]
         : "No identification"));
       if (d.evidence) sec.append(h("div", {}, d.evidence));
       if (d.alternatives && d.alternatives.length) {
