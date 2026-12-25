@@ -245,31 +245,41 @@ test("no skipping when it's turned off, or when the page has no grid to come bac
   }
 });
 
-test("an answer left by closing it or by a tile, then opened again, goes on as usual", async () => {
-  for (const leave of ["close", "tile"]) {
-    const { w, doc, at, right, answer, v } = await setup();
-    try {
-      await v();
-      await answer("1");
-      assert.equal(right(), "1");
-      await sleep(400);
-      const tile = (id) => doc.querySelector(`a.media[href="/observations/${id}"]`).click();
-      if (leave === "close") {
-        const modal = doc.querySelector(".ObservationModal");
-        const parent = modal.parentElement;
-        modal.remove();
-        await sleep(400);
-        parent.append(modal);
-      } else {
-        tile("4");
-        await sleep(400);
-        tile("1");
+test("an answer left by ‹, ← or a tile, then opened again, goes on as usual, however quickly", async () => {
+  for (const wait of [0, 400]) {
+    for (const leave of ["close", "tile", "‹", "←"]) {
+      const { w, doc, at, press, right, answer, v } = await setup();
+      try {
+        right();
+        await v(); // on 2
+        await answer("2");
+        assert.equal(right(), "2");
+        await sleep(wait);
+        const tile = (id) => doc.querySelector(`a.media[href="/observations/${id}"]`).click();
+        if (leave === "close") {
+          const modal = doc.querySelector(".ObservationModal");
+          const parent = modal.parentElement;
+          modal.remove();
+          await sleep(wait);
+          parent.append(modal);
+          tile("2");
+        } else if (leave === "tile") {
+          tile("4");
+          await sleep(wait);
+          tile("2");
+        } else {
+          if (leave === "←") press("ArrowLeft");
+          else doc.querySelector(".nav-button:not(.next)").click();
+          assert.equal(at(), "1");
+          await sleep(wait);
+          assert.equal(right(), "2");
+        }
+        await sleep(wait);
+        assert.equal(at(), "2");
+        assert.equal(right(), "3", `${leave}, ${wait} ms`);
+      } finally {
+        w.close();
       }
-      await sleep(400);
-      assert.equal(at(), "1");
-      assert.equal(right(), "2", leave);
-    } finally {
-      w.close();
     }
   }
 });

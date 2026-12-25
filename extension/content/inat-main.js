@@ -85,9 +85,9 @@
   let skipAhead = true; // setting
   const queue = new Map(); // obs id -> { st, starting, readyAt }: skipped, its answer not seen yet
   let readyCount = 0; // orders answers by when they came
-  let detour = null; // { id, resume, last, arrived }: an answer opened out of order; resume: the id to go on with (null: page done)
+  let detour = null; // { id, resume, last }: an answer opened out of order; resume: the id to go on with (null: page done)
   let held = null; // the last observation, where → has already said it's waiting
-  let ourClick = false; // a › we press ourselves
+  let ourClick = false; // a ‹, › or tile we press ourselves
   let runningWanted = false;
 
   browser.storage.local.get(["skipAhead"]).then((s) => { skipAhead = s.skipAhead !== false; });
@@ -114,14 +114,6 @@
       seeAnswer();
     }
     if (shown && shown.st !== st) shown.bar.update();
-  }
-
-  // Leaving the answer by any other way than → (closing it, ‹, a tile) ends its
-  // detour: opened again later, it's an observation like any other.
-  function checkDetour(id) {
-    if (!detour) return;
-    if (detour.id === id) detour.arrived = true;
-    else if (detour.arrived || !id) detour = null;
   }
 
   // An answer on the observation you're looking at needn't come back.
@@ -186,12 +178,17 @@
     // Unlike the arrows, a tile leaves a half-typed comment in the box, where it
     // would sit on the wrong observation. ‹ empties it, and never ends the page.
     const { prev } = Inat.navButtons(modal);
-    if (prev) prev.click();
     // The tile is a link to a new tab; iNaturalist stops that, and so do we.
     const noTab = (e) => e.preventDefault();
-    window.addEventListener("click", noTab, { once: true });
-    tile.link.click();
-    window.removeEventListener("click", noTab);
+    ourClick = true;
+    try {
+      if (prev) prev.click();
+      window.addEventListener("click", noTab, { once: true });
+      tile.link.click();
+    } finally {
+      window.removeEventListener("click", noTab);
+      ourClick = false;
+    }
   }
 
   function take(step, cur) {
@@ -265,13 +262,18 @@
     e.preventDefault();
     take(step, cur);
   }
+  // Going back, or opening a tile (the way back in after closing), ends a detour:
+  // from there → is as usual, even on the answer itself.
   window.addEventListener("keyup", (e) => {
+    if (e.key === "ArrowLeft" && !typing(e)) detour = null;
     if (e.key !== "ArrowRight" || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || typing(e)) return;
     onNext(e);
   }, true);
   window.addEventListener("click", (e) => {
-    if (ourClick || !e.target.closest || !e.target.closest(".ObservationModal .nav-buttons .nav-button.next")) return;
-    onNext(e);
+    if (ourClick || !e.target.closest) return;
+    const nav = e.target.closest(".ObservationModal .nav-buttons .nav-button");
+    if (nav && nav.classList.contains("next")) onNext(e);
+    else if (nav || e.target.closest(".ObservationsGrid")) detour = null;
   }, true);
 
   function load(id) {
@@ -319,7 +321,6 @@
 
   function scan() {
     current = Inat.currentObservation(document, location);
-    checkDetour(current && current.id);
     if (!current) {
       wanted = null;
       return removeBar();
