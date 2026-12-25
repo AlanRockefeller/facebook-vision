@@ -40,6 +40,11 @@ const B = { label: "Eugene", lat: 44.05, lng: -123.09 };
 test("removing a place keeps one a card saved after the page opened, and unsaved edits", async () => {
   const { doc, data, local } = setup({ visionKey: "stored-key", savedPlaces: [A], groupPlaces: { g1: { label: "Marin", lat: 38, lng: -122.6, name: "Marin fungi" } } });
   await tick();
+  const skip = doc.getElementById("skipAhead");
+  assert.equal(skip.checked, true, "skipping ahead is on until turned off");
+  skip.click();
+  await tick();
+  assert.equal(data.skipAhead, false);
   doc.getElementById("key").value = "typed-but-not-saved";
 
   await local.set({ savedPlaces: [A, B] }); // a result card saves B

@@ -62,6 +62,13 @@ The read-only sandbox alone isn't enough: it still lets commands read any file o
   - On an observation you haven't run anything on, you see just the button.
   - Flip back to one you ran and its card and results come back.
   - Close a card with × and it stays closed on that observation until you press its button again.
+- **Skipping ahead (Identify):** starting Vision or Codex with its key or button moves on to the next observation while it runs.
+  - Once there's an answer (or an error), the next → or › opens that observation with its card. The → after that goes on from where you left off. Several answers come in the order they finished. Nothing moves until you press.
+  - The text beside the button says how many are running or ready.
+  - On the last observation of the page, → first says it's waiting for the runs still going; → again moves on. Answers can only come back while their page of results is loaded.
+  - For both tools on one observation, press the second key when the first answer comes back. **Run** on the card doesn't skip.
+  - It works by clicking the observation's tile in the grid behind the open one. If iNaturalist changes that grid, → works as usual.
+  - Turn it off in the settings.
 - **Keys** (when an observation is open):
   - `v` opens Vision. Identify never sees it, so its "Leaves" annotation keys (`v n`, `v b`, `v g`, `v c`) don't work while the extension is on.
   - `Shift+C` opens Codex. Identify never sees it.
@@ -88,6 +95,10 @@ The read-only sandbox alone isn't enough: it still lets commands read any file o
 
     Each name, including the ones that also matched, links to up to three of its specimens and to the MycoMap sequence that matched. A specimen can have more than one sequence, and the odd one out is often why another name turns up. A name from another genus with at most a fifth of the winner's specimens is shown as a small footnote, as probably mislabelled or contaminated.
   - **How often it agrees:** on 400 random validated observations, with their own sequences left out, 355 got their validated name, 18 another name and 27 no single name (December 2026).
+- **Copying a name:** the small icon left of each name on the card copies it (on Facebook too).
+  - In Identify it also opens the ID form (from any tab) if it isn't open. A half-written comment is kept, and is back when you press Comment. On an observation's own page, the form is filled only if its ID tab is open.
+  - The name goes in the form's species box, replacing any taxon already picked there, and iNaturalist lists its matches. Pick one, then Save yourself: iNaturalist only accepts a name picked from its list, and empties the box if you leave it without picking.
+- **Opening a name:** click a name on the card to open its iNaturalist page, with its photos, in a new tab. Provisional names (`sp. 'CA01'`) open iNaturalist's taxon search instead.
 - **Tagging (the card's T):** the small grey **T** in the card's top-left corner is a button. It adds `@username` mentions to iNaturalist's open text box for everyone who has commented on or identified the observation, except:
   - you;
   - anyone whose standing ID is already your name, or something finer (a species under your genus, a variety under your species).

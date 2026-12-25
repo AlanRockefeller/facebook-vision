@@ -1,0 +1,228 @@
+// The copy icon left of each name on the card: it copies the name, and on iNaturalist
+// also puts it in the ID form's species box; Identify's form is opened if it's closed.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { JSDOM } = require("jsdom");
+const { captureCards, cardRoot } = require("./card-root");
+const Inat = require("../extension/lib/inat.js");
+
+const EXT = path.join(__dirname, "../extension");
+const SCRIPTS = ["lib/inat.js", "lib/vision-view.js", "content/ui.js", "content/core.js", "content/inat-main.js"];
+const OBS = JSON.parse(fs.readFileSync(path.join(__dirname, "data/inat-observation.json"), "utf8"));
+const ANSWER = require("./data/vision-answer.json");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const FORM = (cls = "") => `<form class="IdentificationForm ${cls}"><div class="ac-chooser"><input type="search" name="taxon_name"><span class="searchclear"></span></div><input type="hidden" name="taxon_id"><textarea></textarea></form>`;
+
+// iNaturalist's picker: Save posts `picked`, which typing over the text doesn't reset; only × does.
+function picker(form) {
+  const p = { picked: null, searched: [] };
+  const box = form.querySelector("[name=taxon_name]");
+  const id = form.querySelector("[name=taxon_id]");
+  p.pick = (taxon) => { p.picked = taxon; box.value = taxon.name; id.value = taxon.id; };
+  form.querySelector(".searchclear").addEventListener("click", () => { p.picked = null; box.value = ""; id.value = ""; });
+  box.addEventListener("input", () => p.searched.push(box.value));
+  return p;
+}
+
+const windows = [];
+test.after(() => { for (const w of windows) w.close(); });
+
+test("a name replaces the taxon already picked, so Save can't post the old one", () => {
+  const w = new JSDOM(`<body>${FORM()}</body>`).window;
+  windows.push(w);
+  const form = w.document.querySelector("form");
+  const p = picker(form);
+  p.pick({ id: 100, name: "Russula" });
+  assert.equal(Inat.fillTaxonName(w.document, "Tricholoma argyraceum"), true);
+  const box = form.querySelector("[name=taxon_name]");
+  assert.equal(box.value, "Tricholoma argyraceum");
+  assert.equal(p.picked, null);
+  assert.deepEqual(p.searched, ["Tricholoma argyraceum"], "iNaturalist looks it up as if typed");
+  assert.equal(w.document.activeElement, box);
+});
+
+test("a × that redraws the boxes: the name goes in the new one", () => {
+  const w = new JSDOM(`<body>${FORM()}</body>`).window;
+  windows.push(w);
+  const form = w.document.querySelector("form");
+  picker(form).pick({ id: 100, name: "Russula" });
+  form.querySelector(".searchclear").addEventListener("click", () => {
+    for (const el of form.querySelectorAll("input")) {
+      const fresh = el.cloneNode();
+      fresh.value = "";
+      el.replaceWith(fresh);
+    }
+  });
+  assert.equal(Inat.fillTaxonName(w.document, "Tricholoma argyraceum"), true);
+  assert.equal(form.querySelector("[name=taxon_name]").value, "Tricholoma argyraceum");
+  assert.equal(form.querySelector("[name=taxon_id]").value, "");
+});
+
+test("a picked taxon that can't be cleared is left alone, text and all", () => {
+  const w = new JSDOM(`<body>${FORM()}</body>`).window;
+  windows.push(w);
+  const form = w.document.querySelector("form");
+  picker(form).pick({ id: 100, name: "Russula" });
+  form.querySelector(".searchclear").remove();
+  assert.equal(Inat.fillTaxonName(w.document, "Tricholoma argyraceum"), false);
+  assert.equal(form.querySelector("[name=taxon_name]").value, "Russula");
+});
+
+test("no ID form open: nothing is filled", () => {
+  const w = new JSDOM(`<body>${FORM("collapse")}</body>`).window;
+  windows.push(w);
+  assert.equal(Inat.fillTaxonName(w.document, "Russula"), false);
+  assert.equal(w.document.querySelector("[name=taxon_name]").value, "");
+});
+
+async function openCard({ form = "", refuse = false, answer = ANSWER, tab = "info", addId = true } = {}) {
+  const html = fs.readFileSync(path.join(__dirname, "data/inat-identify.html"), "utf8");
+  const w = new JSDOM(html, { url: "https://www.inaturalist.org/observations/identify", runScripts: "outside-only" }).window;
+  windows.push(w);
+  const doc = w.document;
+  const panel = doc.createElement("div");
+  panel.innerHTML = FORM(form);
+  // Identify's Add ID button and tabs; React draws the form a moment after the press.
+  const extra = doc.createElement("div");
+  extra.innerHTML = `<ul class="inat-tabs"><li><button class="t-info">Info</button></li><li><button>Suggestions</button></li></ul>
+    <div class="inat-tab info-tab ${tab === "info" ? "active" : ""}"><form class="CommentForm"><textarea>half a comment</textarea></form>
+    ${addId ? '<div class="tools"><button class="add-id"><i class="icon-identification"></i> Add ID</button></div>' : ""}</div>`;
+  const infoTab = extra.querySelector(".info-tab");
+  infoTab.append(panel);
+  doc.querySelector(".ObservationModal").append(extra);
+  let opened = 0;
+  extra.querySelector(".t-info").addEventListener("click", () => infoTab.classList.add("active"));
+  if (addId) extra.querySelector(".add-id").addEventListener("click", () => {
+    opened++;
+    setTimeout(() => { panel.querySelector("form").classList.remove("collapse"); extra.querySelector(".CommentForm").classList.add("collapse"); }, 80);
+  });
+  const copied = [];
+  Object.defineProperty(w.navigator, "clipboard", { value: { writeText: async (t) => { if (refuse) throw new Error("refused"); copied.push(t); } } });
+  w.browser = {
+    storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener() {} } },
+    runtime: {
+      sendMessage: async (m) => {
+        if (m.type === "inatObservation") return { ok: true, info: Inat.observationInfo(Object.assign({}, OBS, { id: Number(m.id) })) };
+        if (m.type === "vision") return { ok: true, data: answer };
+        return undefined;
+      },
+      connect: () => ({ onMessage: { addListener() {} }, onDisconnect: { addListener() {} }, postMessage() {}, disconnect() {} }),
+    },
+  };
+  w.console.info = () => {};
+  captureCards(w);
+  for (const f of SCRIPTS) w.eval(fs.readFileSync(path.join(EXT, f), "utf8"));
+  await sleep(2000);
+  doc.querySelector("fbv-bar").shadowRoot.querySelector("button").click();
+  await sleep(100);
+  return { w, doc, copied, root: cardRoot(doc.querySelector("fbv-card")), box: panel.querySelector("[name=taxon_name]"), extra, opened: () => opened };
+}
+
+test("every Vision name has the icon on its left; pressing one copies exactly that name and fills the open form", async () => {
+  const { root, copied, box } = await openCard();
+  const cells = [...root.querySelectorAll("td.n")];
+  assert.ok(cells.length > 3);
+  for (const td of cells) assert.ok(td.firstChild.matches("button.cp"));
+  assert.ok(root.querySelector(".answer").firstChild.matches("button.cp"));
+  const name = ANSWER.ranks.species[0].name;
+  const b = cells[0].firstChild;
+  assert.equal(b.getAttribute("aria-label"), `Copy ${name}`);
+  b.click();
+  await sleep(20);
+  assert.deepEqual(copied, [name]);
+  assert.equal(box.value, name);
+  assert.equal(b.textContent, "✓");
+  await sleep(1300);
+  assert.ok(b.querySelector("svg"), "the icon comes back");
+});
+
+test("ID form closed: it's opened, then filled; a half-written comment is kept", async () => {
+  const { root, copied, box, extra, opened } = await openCard({ form: "collapse" });
+  root.querySelector("td.n button.cp").click();
+  await sleep(300);
+  assert.equal(copied.length, 1);
+  assert.equal(opened(), 1);
+  assert.equal(box.value, ANSWER.ranks.species[0].name);
+  assert.equal(extra.querySelector(".CommentForm textarea").value, "half a comment");
+});
+
+test("ID form already open: Add ID isn't pressed again", async () => {
+  const { root, opened } = await openCard();
+  root.querySelector("td.n button.cp").click();
+  await sleep(200);
+  assert.equal(opened(), 0);
+});
+
+test("another tab showing: the Info tab comes up with the form filled", async () => {
+  const { root, box, extra } = await openCard({ form: "collapse", tab: "suggestions" });
+  root.querySelector("td.n button.cp").click();
+  await sleep(300);
+  assert.ok(extra.querySelector(".info-tab").classList.contains("active"));
+  assert.equal(box.value, ANSWER.ranks.species[0].name);
+});
+
+test("no Add ID button (signed out, or iNaturalist changed): only copied", async () => {
+  const { root, copied, box } = await openCard({ form: "collapse", addId: false });
+  root.querySelector("td.n button.cp").click();
+  await sleep(200);
+  assert.equal(copied.length, 1);
+  assert.equal(box.value, "");
+});
+
+test("two names pressed while the form opens: the last one goes in", async () => {
+  const { root, box } = await openCard({ form: "collapse" });
+  const b = root.querySelectorAll("td.n button.cp");
+  b[0].click();
+  await sleep(20);
+  b[1].click();
+  await sleep(400);
+  assert.equal(box.value, ANSWER.ranks.species[1].name);
+});
+
+test("moving on while the form opens writes nothing", async () => {
+  const { doc, root, box } = await openCard({ form: "collapse" });
+  root.querySelector("td.n button.cp").click();
+  for (const a of doc.querySelectorAll('.ObservationModal a[href^="/observations/"]')) a.setAttribute("href", "/observations/7654321");
+  await sleep(300);
+  assert.equal(box.value, "");
+});
+
+test("a clipboard that refuses shows it, and the form is still filled", async () => {
+  const { root, box } = await openCard({ refuse: true });
+  const b = root.querySelector("td.n button.cp");
+  b.click();
+  await sleep(20);
+  assert.equal(b.textContent, "!");
+  assert.equal(box.value, ANSWER.ranks.species[0].name);
+});
+
+test("moved to another observation since: the name doesn't go in its form", async () => {
+  const { doc, root, copied, box } = await openCard();
+  const b = root.querySelector("td.n button.cp");
+  for (const a of doc.querySelectorAll('.ObservationModal a[href^="/observations/"]')) a.setAttribute("href", "/observations/7654321");
+  b.click();
+  await sleep(20);
+  assert.equal(copied.length, 1);
+  assert.equal(box.value, "");
+});
+
+test("a name opens its iNaturalist page in a new tab; one its address can't carry goes to the search", async () => {
+  const row = (name) => ({ name, confidence: 0.4 });
+  const answer = Object.assign({}, ANSWER, { ranks: { species: [row("Tricholoma argyraceum"), row("Tricholoma sp. 'moseri-CA01'"), row("Tricholoma stanford-gray")], genus: [row("Tricholoma")] } });
+  const { root, w } = await openCard({ answer });
+  const links = [...root.querySelectorAll("td.n a")];
+  assert.deepEqual(links.map((a) => a.href), [
+    "https://www.inaturalist.org/taxa/Tricholoma_argyraceum",
+    "https://www.inaturalist.org/taxa/search?q=Tricholoma%20sp.%20%27moseri-CA01%27",
+    "https://www.inaturalist.org/taxa/Tricholoma_stanford-gray",
+    "https://www.inaturalist.org/taxa/Tricholoma",
+  ]);
+  assert.ok(links.every((a) => a.target === "_blank" && a.rel === "noopener noreferrer"));
+  assert.ok(root.querySelector(".answer a.tx"));
+  const down = new w.MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true });
+  links[0].dispatchEvent(down);
+  assert.ok(down.defaultPrevented, "focus stays with Identify");
+});

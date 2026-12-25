@@ -37,6 +37,23 @@
     return null;
   }
 
+  // ------------------------------------------------------------ moving through Identify
+
+  // The page's observations in order, { id, link } each: Identify keeps its grid
+  // behind the open modal, and a click on a tile's photo opens that observation.
+  function gridTiles(doc) {
+    return [...doc.querySelectorAll(".ObservationsGrid .ObservationsGridItem a.media[href]")]
+      .map((link) => ({ id: idFromHref(link.getAttribute("href")), link })).filter((t) => t.id);
+  }
+
+  // The modal's ‹ and › buttons.
+  function navButtons(modal) {
+    return {
+      prev: modal.querySelector(".nav-buttons .nav-button:not(.next):not(.close-button)"),
+      next: modal.querySelector(".nav-buttons .nav-button.next"),
+    };
+  }
+
   // ------------------------------------------------------------ tagging (the card's T)
 
   // The signed-in user, from the CURRENT_USER that iNaturalist writes into the page.
@@ -64,6 +81,49 @@
     const id = f.querySelector("input[name='taxon_id']");
     const name = f.querySelector("input[name='taxon_name']");
     return id && /^\d+$/.test(id.value) && name && name.value.trim() ? { id: Number(id.value), name: clip(name.value, 60) } : null;
+  }
+
+  // Bring up Identify's ID form: its Info tab if another is showing, then Add ID.
+  // iNaturalist may draw it a moment later. False when there's no such button.
+  function openIdForm(modal) {
+    const icon = modal.querySelector(".tools button .icon-identification");
+    const b = icon && icon.closest("button");
+    if (!b || b.disabled) return false;
+    const tab = b.closest(".inat-tab");
+    if (tab && !tab.classList.contains("active")) {
+      const first = modal.querySelector(".inat-tabs li:first-child > *"); // Info
+      if (first) first.click();
+    }
+    if (!idForm(modal)) b.click();
+    return true;
+  }
+
+  // Is the ID form open, in the tab that's showing?
+  function idFormShown(scope) {
+    const f = idForm(scope);
+    const tab = f && f.closest(".inat-tab");
+    return !!f && (!tab || tab.classList.contains("active"));
+  }
+
+  // Put a name in the open ID form's species box, as typing it would: iNaturalist
+  // lists its matches and you pick one. False when no ID form is open.
+  function fillTaxonName(scope, name) {
+    const f = idForm(scope);
+    let box = f && f.querySelector("input[name='taxon_name']");
+    if (!box || box.disabled) return false;
+    // Save posts the taxon picked last, whatever the box says since, so drop that
+    // pick with the box's own ×. If it can't be dropped, leave the form alone.
+    const clear = f.querySelector(".ac-chooser .searchclear");
+    if (clear) clear.click();
+    const id = f.querySelector("input[name='taxon_id']");
+    if (id && id.value) return false;
+    box = f.querySelector("input[name='taxon_name']"); // in case the × redrew it
+    if (!box) return false;
+    const W = box.ownerDocument.defaultView;
+    box.focus(); // its list of matches opens only while it has the focus
+    Object.getOwnPropertyDescriptor(W.HTMLInputElement.prototype, "value").set.call(box, name);
+    box.dispatchEvent(new W.Event("input", { bubbles: true }));
+    return true;
   }
 
   // The text box that is open: the ID's remark, else the comment box.
@@ -283,8 +343,8 @@
   }
 
   const api = {
-    idFromHref, currentObservation, photoUrl, observationInfo, placeOf,
-    currentUser, proposedTaxon, commentBox, editBoxes, boxFocus, activeBox, openCommentBox, lastTaxonOf, mentionTargets, addMentions,
+    idFromHref, currentObservation, gridTiles, navButtons, photoUrl, observationInfo, placeOf,
+    currentUser, proposedTaxon, fillTaxonName, openIdForm, idFormShown, commentBox, editBoxes, boxFocus, activeBox, openCommentBox, lastTaxonOf, mentionTargets, addMentions,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.FBVInat = api;

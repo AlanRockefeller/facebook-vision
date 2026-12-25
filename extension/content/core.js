@@ -6,6 +6,9 @@
 
   // site.reload(st, expand): re-read the post (optional).
   // site.cardParent(): where to mount the card (optional; default document.body).
+  // site.changed(st): something about the post was redrawn (optional).
+  // site.barNote(st): a short text beside the post's button (optional).
+  // site.fillName(st, name): a name was copied; put it where one is being typed (optional).
   // site.tag(st): the card's T (optional; iNaturalist): a short note on what it did.
   function makeCore(site) {
     site = site || {};
@@ -101,6 +104,7 @@
         if (!part || part === "codex") card.renderCodex();
         if (!part || part === "dna") card.renderDna();
       }
+      if (site.changed) site.changed(st);
     }
 
     // ------------------------------------------------------------ actions
@@ -436,6 +440,17 @@
       }
     }
 
+    // The icon beside a name. Resolves to whether it reached the clipboard.
+    async function copyName(st, name) {
+      if (site.fillName) site.fillName(st, name);
+      try {
+        await navigator.clipboard.writeText(name);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
     // ------------------------------------------------------------ highlighted place
 
     // Where a highlight for this post may be: what the site says (its element,
@@ -543,7 +558,7 @@
 
     const act = {
       clickTool, runVision, runCodex, runDna, updateDna, hasDna, cancelCodex, setPlace, clearPlace, cancelLookup, forgetGroupPlace,
-      editPhotos, useCodexPlace, geocode, copy, highlightedText, selectionIn,
+      editPhotos, useCodexPlace, geocode, copy, copyName, highlightedText, selectionIn,
       savedPlaces: () => prefs.savedPlaces,
       openOptions: () => browser.runtime.sendMessage({ type: "openOptions" }),
       // The card's × was pressed on this post: on iNaturalist it then stays closed
@@ -551,6 +566,7 @@
       closed: (st) => { if (st) st.dismissed = true; },
       cardParent: () => (site.cardParent && site.cardParent()) || document.body,
       tag: site.tag || null,
+      barNote: site.barNote || null,
     };
 
     function showCard(st) {
