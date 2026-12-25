@@ -21,6 +21,7 @@ async function setup({ stored = {}, tiles = true, geocode } = {}) {
   const html = fs.readFileSync(path.join(__dirname, "data/inat-identify.html"), "utf8").replaceAll("1234567", "1");
   const w = new JSDOM(html, { url: "https://www.inaturalist.org/observations/identify", runScripts: "outside-only" }).window;
   const doc = w.document;
+  const listeners = [];
   const vision = {}; // obs id -> resolve
   const page = { at: 0, draft: "", finished: false, tabs: 0 };
   const show = () => { for (const a of doc.querySelectorAll('.ObservationModal a[href^="/observations/"]')) a.setAttribute("href", "/observations/" + IDS[page.at]); };
@@ -47,7 +48,7 @@ async function setup({ stored = {}, tiles = true, geocode } = {}) {
     if (e.key === "ArrowLeft") step(-1);
   });
   w.browser = {
-    storage: { local: { get: async () => stored, set: async () => {} }, onChanged: { addListener() {} } },
+    storage: { local: { get: async () => stored, set: async () => {} }, onChanged: { addListener: (f) => listeners.push(f) } },
     runtime: {
       sendMessage: async (m) => {
         if (m.type === "inatObservation") return { ok: true, info: Inat.observationInfo(Object.assign({}, OBS, { id: Number(m.id), ofvs: [] })) };
@@ -71,7 +72,8 @@ async function setup({ stored = {}, tiles = true, geocode } = {}) {
   const v = async () => { press("v"); await sleep(350); }; // loads, runs, skips
   const card = () => { const c = doc.querySelector("fbv-card"); return c && cardRoot(c).textContent; };
   const note = () => { const b = doc.querySelector("fbv-bar"); return b ? b.shadowRoot.querySelector(".barnote").textContent : null; };
-  return { w, doc, page, vision, press, at, right, answer, v, card, note };
+  const setting = (on) => { for (const f of listeners) f({ skipAhead: { newValue: on } }, "local"); };
+  return { w, doc, page, vision, press, at, right, answer, v, card, note, setting };
 }
 
 test("v skips ahead; the answer comes back with the next →, then → goes on from there", async () => {
@@ -240,5 +242,54 @@ test("no skipping when it's turned off, or when the page has no grid to come bac
     } finally {
       w.close();
     }
+  }
+});
+
+test("an answer left by closing it or by a tile, then opened again, goes on as usual", async () => {
+  for (const leave of ["close", "tile"]) {
+    const { w, doc, at, right, answer, v } = await setup();
+    try {
+      await v();
+      await answer("1");
+      assert.equal(right(), "1");
+      await sleep(400);
+      const tile = (id) => doc.querySelector(`a.media[href="/observations/${id}"]`).click();
+      if (leave === "close") {
+        const modal = doc.querySelector(".ObservationModal");
+        const parent = modal.parentElement;
+        modal.remove();
+        await sleep(400);
+        parent.append(modal);
+      } else {
+        tile("4");
+        await sleep(400);
+        tile("1");
+      }
+      await sleep(400);
+      assert.equal(at(), "1");
+      assert.equal(right(), "2", leave);
+    } finally {
+      w.close();
+    }
+  }
+});
+
+test("turned off while a run is going: → is iNaturalist's own, and the answer is still on its observation", async () => {
+  const { w, press, at, right, answer, v, card, note, setting } = await setup();
+  try {
+    await v();
+    await sleep(1300);
+    assert.match(note(), /1 running/);
+    setting(false);
+    assert.equal(note(), "");
+    await answer("1");
+    assert.equal(right(), "3");
+    press("ArrowLeft");
+    press("ArrowLeft");
+    await sleep(400);
+    assert.equal(at(), "1");
+    assert.match(card(), /Panaeolus/);
+  } finally {
+    w.close();
   }
 });

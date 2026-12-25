@@ -109,7 +109,7 @@
   // lists its matches and you pick one. False when no ID form is open.
   function fillTaxonName(scope, name) {
     const f = idForm(scope);
-    const box = f && f.querySelector("input[name='taxon_name']");
+    let box = f && f.querySelector("input[name='taxon_name']");
     if (!box || box.disabled) return false;
     // Save posts the taxon picked last, whatever the box says since, so drop that
     // pick with the box's own ×. If it can't be dropped, leave the form alone.
@@ -117,6 +117,8 @@
     if (clear) clear.click();
     const id = f.querySelector("input[name='taxon_id']");
     if (id && id.value) return false;
+    box = f.querySelector("input[name='taxon_name']"); // in case the × redrew it
+    if (!box) return false;
     const W = box.ownerDocument.defaultView;
     box.focus(); // its list of matches opens only while it has the focus
     Object.getOwnPropertyDescriptor(W.HTMLInputElement.prototype, "value").set.call(box, name);

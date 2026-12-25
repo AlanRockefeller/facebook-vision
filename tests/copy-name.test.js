@@ -44,6 +44,23 @@ test("a name replaces the taxon already picked, so Save can't post the old one",
   assert.equal(w.document.activeElement, box);
 });
 
+test("a × that redraws the boxes: the name goes in the new one", () => {
+  const w = new JSDOM(`<body>${FORM()}</body>`).window;
+  windows.push(w);
+  const form = w.document.querySelector("form");
+  picker(form).pick({ id: 100, name: "Russula" });
+  form.querySelector(".searchclear").addEventListener("click", () => {
+    for (const el of form.querySelectorAll("input")) {
+      const fresh = el.cloneNode();
+      fresh.value = "";
+      el.replaceWith(fresh);
+    }
+  });
+  assert.equal(Inat.fillTaxonName(w.document, "Tricholoma argyraceum"), true);
+  assert.equal(form.querySelector("[name=taxon_name]").value, "Tricholoma argyraceum");
+  assert.equal(form.querySelector("[name=taxon_id]").value, "");
+});
+
 test("a picked taxon that can't be cleared is left alone, text and all", () => {
   const w = new JSDOM(`<body>${FORM()}</body>`).window;
   windows.push(w);

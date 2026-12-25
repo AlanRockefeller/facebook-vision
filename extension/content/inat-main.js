@@ -85,14 +85,21 @@
   let skipAhead = true; // setting
   const queue = new Map(); // obs id -> { st, starting, readyAt }: skipped, its answer not seen yet
   let readyCount = 0; // orders answers by when they came
-  let detour = null; // { id, resume, last }: an answer opened out of order; resume: the id to go on with (null: page done)
+  let detour = null; // { id, resume, last, arrived }: an answer opened out of order; resume: the id to go on with (null: page done)
   let held = null; // the last observation, where → has already said it's waiting
   let ourClick = false; // a › we press ourselves
   let runningWanted = false;
 
   browser.storage.local.get(["skipAhead"]).then((s) => { skipAhead = s.skipAhead !== false; });
   browser.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && changes.skipAhead) skipAhead = changes.skipAhead.newValue !== false;
+    if (area === "local" && changes.skipAhead) {
+      skipAhead = changes.skipAhead.newValue !== false;
+      if (skipAhead) return;
+      // Off: → is iNaturalist's own at once. Runs still going finish on their observations.
+      queue.clear();
+      detour = held = null;
+      if (shown) shown.bar.update();
+    }
   });
 
   const busy = (e) => e.starting > 0 || e.st.vision.status === "running" || e.st.codex.status === "running";
@@ -107,6 +114,14 @@
       seeAnswer();
     }
     if (shown && shown.st !== st) shown.bar.update();
+  }
+
+  // Leaving the answer by any other way than → (closing it, ‹, a tile) ends its
+  // detour: opened again later, it's an observation like any other.
+  function checkDetour(id) {
+    if (!detour) return;
+    if (detour.id === id) detour.arrived = true;
+    else if (detour.arrived || !id) detour = null;
   }
 
   // An answer on the observation you're looking at needn't come back.
@@ -304,6 +319,7 @@
 
   function scan() {
     current = Inat.currentObservation(document, location);
+    checkDetour(current && current.id);
     if (!current) {
       wanted = null;
       return removeBar();
