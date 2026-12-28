@@ -78,7 +78,7 @@ test("no ID form open: nothing is filled", () => {
   assert.equal(w.document.querySelector("[name=taxon_name]").value, "");
 });
 
-async function openCard({ form = "", refuse = false, answer = ANSWER, tab = "info", addId = true } = {}) {
+async function openCard({ form = "", refuse = false, answer = ANSWER, tab = "info", addId = true, comment = "" } = {}) {
   const html = fs.readFileSync(path.join(__dirname, "data/inat-identify.html"), "utf8");
   const w = new JSDOM(html, { url: "https://www.inaturalist.org/observations/identify", runScripts: "outside-only" }).window;
   windows.push(w);
@@ -88,7 +88,7 @@ async function openCard({ form = "", refuse = false, answer = ANSWER, tab = "inf
   // Identify's Add ID button and tabs; React draws the form a moment after the press.
   const extra = doc.createElement("div");
   extra.innerHTML = `<ul class="inat-tabs"><li><button class="t-info">Info</button></li><li><button>Suggestions</button></li></ul>
-    <div class="inat-tab info-tab ${tab === "info" ? "active" : ""}"><form class="CommentForm"><textarea>half a comment</textarea></form>
+    <div class="inat-tab info-tab ${tab === "info" ? "active" : ""}"><form class="CommentForm"><textarea>${comment}</textarea></form>
     ${addId ? '<div class="tools"><button class="add-id"><i class="icon-identification"></i> Add ID</button></div>' : ""}</div>`;
   const infoTab = extra.querySelector(".info-tab");
   infoTab.append(panel);
@@ -139,14 +139,51 @@ test("every Vision name has the icon on its left; pressing one copies exactly th
   assert.ok(b.querySelector("svg"), "the icon comes back");
 });
 
-test("ID form closed: it's opened, then filled; a half-written comment is kept", async () => {
-  const { root, copied, box, extra, opened } = await openCard({ form: "collapse" });
+test("ID form closed: it's opened, then filled", async () => {
+  const { root, copied, box, opened } = await openCard({ form: "collapse" });
   root.querySelector("td.n button.cp").click();
   await sleep(300);
   assert.equal(copied.length, 1);
   assert.equal(opened(), 1);
   assert.equal(box.value, ANSWER.ranks.species[0].name);
-  assert.equal(extra.querySelector(".CommentForm textarea").value, "half a comment");
+});
+
+test("writing a comment: the name is only copied, and the focus stays in the comment", async () => {
+  for (const comment of ["", "Looks like "]) {
+    const { doc, root, copied, box, extra, opened } = await openCard({ form: "collapse", comment });
+    const text = extra.querySelector(".CommentForm textarea");
+    text.focus();
+    root.querySelector("td.n button.cp").click();
+    await sleep(300);
+    assert.equal(copied.length, 1);
+    assert.equal(opened(), 0);
+    assert.equal(box.value, "");
+    assert.equal(doc.activeElement, text);
+    assert.equal(text.value, comment);
+  }
+});
+
+test("a half-written comment without the focus: still only copied", async () => {
+  const { root, copied, opened } = await openCard({ form: "collapse", comment: "half a comment" });
+  root.querySelector("td.n button.cp").click();
+  await sleep(300);
+  assert.equal(copied.length, 1);
+  assert.equal(opened(), 0);
+});
+
+test("writing the ID's remark: the species box is left alone, until you click in it", async () => {
+  const { root, box } = await openCard();
+  const remark = box.form.querySelector("textarea");
+  remark.focus();
+  remark.value = "Compare with ";
+  root.querySelector("td.n button.cp").click();
+  await sleep(20);
+  assert.equal(box.value, "");
+  box.focus();
+  root.querySelector("td.n button.cp").click();
+  await sleep(20);
+  assert.equal(box.value, ANSWER.ranks.species[0].name);
+  assert.equal(remark.value, "Compare with ");
 });
 
 test("ID form already open: Add ID isn't pressed again", async () => {
@@ -225,4 +262,114 @@ test("a name opens its iNaturalist page in a new tab; one its address can't carr
   const down = new w.MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true });
   links[0].dispatchEvent(down);
   assert.ok(down.defaultPrevented, "focus stays with Identify");
+});
+
+test("ranks below species are left out of the ID form, as iNaturalist writes names", async () => {
+  for (const [name, plain] of [
+    ["Amanita muscaria subsp. flavivolvata", "Amanita muscaria flavivolvata"],
+    ["Amanita muscaria ssp. flavivolvata", "Amanita muscaria flavivolvata"],
+    ["Amanita muscaria var. alba", "Amanita muscaria alba"],
+    ["Amanita muscaria f. alba", "Amanita muscaria alba"],
+    ["Amanita muscaria subsp. flavivolvata var. alba", "Amanita muscaria alba"],
+    ["Mentha × piperita var. citrata", "Mentha × piperita citrata"],
+    ["Mentha ×piperita var. citrata", "Mentha ×piperita citrata"],
+    ["Mentha x piperita var. citrata", "Mentha x piperita citrata"],
+    ["Amanita muscaria", "Amanita muscaria"],
+    ["Amanita", "Amanita"],
+    ["Tricholoma sp. 'moseri-CA01'", "Tricholoma sp. 'moseri-CA01'"],
+  ]) assert.equal(Inat.plainName(name), plain);
+  const name = "Amanita muscaria subsp. flavivolvata";
+  const answer = Object.assign({}, ANSWER, { ranks: { species: [{ name, confidence: 0.9 }] } });
+  const { root, box, copied } = await openCard({ answer });
+  root.querySelector("td.n button.cp").click();
+  await sleep(20);
+  assert.equal(box.value, "Amanita muscaria flavivolvata");
+  assert.deepEqual(copied, [name]);
+});
+
+const key = (w, k, target, more) => {
+  const e = new w.KeyboardEvent("keydown", Object.assign({ key: k, bubbles: true, cancelable: true, composed: true }, more));
+  (target || w.document.body).dispatchEvent(e);
+  return e;
+};
+
+test("v with Vision's answer on the card: its top species goes in the ID form", async () => {
+  const { w, doc, box, copied, opened, extra } = await openCard({ form: "collapse", comment: "half a comment" });
+  key(w, "v");
+  await sleep(300);
+  assert.equal(opened(), 1);
+  assert.equal(box.value, ANSWER.ranks.species[0].name);
+  assert.deepEqual(copied, [], "the clipboard is left alone");
+  assert.equal(extra.querySelector(".CommentForm textarea").value, "half a comment");
+  assert.equal(doc.activeElement, box);
+  assert.ok(key(w, "v", box, { repeat: true }).defaultPrevented, "still held: not typed in the box");
+  box.dispatchEvent(new w.KeyboardEvent("keyup", { key: "v", bubbles: true }));
+  assert.ok(!key(w, "v", box).defaultPrevented, "pressed anew: typed as usual");
+});
+
+test("v with the card closed brings the card back first", async () => {
+  const { w, doc, root, box } = await openCard();
+  root.querySelector("button.x").click();
+  key(w, "v");
+  await sleep(50);
+  assert.ok(doc.querySelector("fbv-card"));
+  assert.equal(box.value, "");
+  key(w, "v");
+  await sleep(50);
+  assert.equal(box.value, ANSWER.ranks.species[0].name);
+});
+
+test("v with no species in the answer fills nothing", async () => {
+  const { w, box } = await openCard({ answer: Object.assign({}, ANSWER, { ranks: { genus: ANSWER.ranks.genus } }) });
+  key(w, "v");
+  await sleep(50);
+  assert.equal(box.value, "");
+});
+
+// iNaturalist's list: title and subtitle, as its autocomplete writes them.
+function list(doc, rows) {
+  const ul = doc.createElement("ul");
+  ul.className = "ac-menu";
+  ul.innerHTML = rows.map(([title, subtitle], i) => `<li class="ac-result"><div class="ac" data-taxon-id="${i + 1}"><div class="ac-label"><span class="title">${title}</span><span class="subtitle">${subtitle || ""}</span></div></div></li>`).join("") +
+    '<li class="ac-result"><div class="ac ac-message" data-type="search_external"><div class="ac-label"><span class="title">Search external</span></div></div></li>';
+  const picked = [];
+  ul.addEventListener("click", (e) => picked.push(e.target.closest(".ac").dataset.taxonId));
+  doc.body.append(ul);
+  return { ul, picked };
+}
+
+test("which entry of iNaturalist's list is the name", () => {
+  const which = (name, rows, before) => {
+    const w = new JSDOM("<body></body>").window;
+    windows.push(w);
+    const { ul } = list(w.document, rows);
+    if (before) before(ul);
+    const c = Inat.taxonChoice(w.document, name);
+    return c ? c.closest(".ac").dataset.taxonId : null;
+  };
+  const am = "Amanita muscaria";
+  assert.equal(which(am, [["Fly Agaric", `<i>${am}</i>`], ["American Fly Agaric", `<i>${am} flavivolvata</i>`]]), "1");
+  assert.equal(which(`${am} subsp. flavivolvata`, [["Fly Agaric", `<i>${am}</i>`], ["American Fly Agaric", `<i>${am} flavivolvata</i>`]]), "2");
+  assert.equal(which(am, [[`Complex ${am}`], [`<i>${am}</i>`, "Fly Agaric"]]), "2", "scientific names first; the complex isn't the species");
+  assert.equal(which(am, [[am, "Complex"], [am, "Species"]]), "2");
+  assert.equal(which("Russula", [["Brittlegills", "Genus Russula"], ["Russula", "Subgenus"], ["Section Russula"]]), "1");
+  assert.equal(which("Russula", [["Russula", "Genus"]]), "1");
+  assert.equal(which(am, [["Something else (Amanita muscaria)", "<i>Amanita alia</i>"]]), null, "a synonym is for you to pick");
+  assert.equal(which(am, [[`<i>${am}</i>`, "Species"], [`<i>${am}</i>`, "Species"]]), null, "two taxa with the name");
+  assert.equal(which(am, [[`<i>${am}</i>`]], (ul) => (ul.style.display = "none")), null, "hidden list");
+  assert.equal(which(am, [[`<i>${am}</i>`], ["x"]], (ul) => ul.children[1].classList.add("active")), null, "you're choosing");
+});
+
+test("the name is picked from iNaturalist's list once it's up, unless you've typed since", async () => {
+  const name = ANSWER.ranks.species[0].name;
+  for (const typed of [false, true]) {
+    const { doc, root, box } = await openCard();
+    root.querySelector("td.n button.cp").click();
+    await sleep(100);
+    const { picked } = list(doc, [["Other", "<i>Other thing</i>"], [`<i>${name}</i>`, "Species"]]);
+    if (typed) box.value += " x";
+    assert.deepEqual(picked, [], "not before iNaturalist's typing delay is over");
+    await sleep(500);
+    assert.deepEqual(picked, typed ? [] : ["2"]);
+  }
 });

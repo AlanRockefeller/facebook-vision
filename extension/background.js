@@ -6,6 +6,7 @@
 const VISION = "https://vision.mycomap.org/api/v1";
 const HOST_NAME = "fbvision_codex";
 const VISION_LONG = 1024;
+const VISION_MAX_WAIT = 300; // seconds; a longer wait is shown as an error
 const CODEX_LONG = 1600;
 
 const DEFAULTS = {
@@ -63,9 +64,9 @@ async function resized(url, maxLong, quality = 0.85) {
 
 // ------------------------------------------------------------------ Chromium worker lifetime
 
-// Chromium stops an idle service worker after 30 s, even mid-fetch or during the
-// Vision retry wait. Any extension API call resets that timer, so ping one while
-// work is in flight. Firefox's background page has a document and never needs it.
+// Chromium stops an idle service worker after 30 s, even mid-fetch. Any extension
+// API call resets that timer, so ping one while work is in flight. Firefox's
+// background page has a document and never needs it.
 const IS_WORKER = typeof document === "undefined";
 let inFlight = 0;
 let keepAliveTimer = null;
@@ -117,28 +118,24 @@ async function identifyVision({ postId, photos, place, date }) {
   if (!urls.length) return { ok: false, error: "This post has no photos to send." };
   const blobs = await Promise.all(urls.map((u) => resized(u, VISION_LONG)));
 
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const form = new FormData();
-    blobs.forEach((b, i) => form.append("photos", b, `photo${i + 1}.jpg`));
-    form.append("top_k", "5");
-    form.append("client_ref", clientRef(postId));
-    if (place && Number.isFinite(place.lat) && Number.isFinite(place.lng)) {
-      form.append("latitude", place.lat.toFixed(4));
-      form.append("longitude", place.lng.toFixed(4));
-    }
-    if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) form.append("observed_on", date);
-    const r = await visionFetch("/identify", { method: "POST", body: form }, s.visionKey);
-    if (r.ok) return { ok: true, data: await r.json() };
-    const err = await readError(r);
-    const code = err.body && err.body.code;
-    const wait = Number((err.body && err.body.retry_after_seconds) || err.retryAfter) || 0;
-    if (attempt === 0 && (code === "busy" || code === "rate_limited" || r.status === 503) && wait > 0 && wait <= 30) {
-      await new Promise((res) => setTimeout(res, wait * 1000));
-      continue;
-    }
-    return { ok: false, error: err.message, status: r.status, needsKey: r.status === 401 || code === "key_inactive" };
+  const form = new FormData();
+  blobs.forEach((b, i) => form.append("photos", b, `photo${i + 1}.jpg`));
+  form.append("top_k", "5");
+  form.append("client_ref", clientRef(postId));
+  if (place && Number.isFinite(place.lat) && Number.isFinite(place.lng)) {
+    form.append("latitude", place.lat.toFixed(4));
+    form.append("longitude", place.lng.toFixed(4));
   }
-  return { ok: false, error: "MycoMap Vision is busy. Try again shortly." };
+  if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) form.append("observed_on", date);
+  const r = await visionFetch("/identify", { method: "POST", body: form }, s.visionKey);
+  if (r.ok) return { ok: true, data: await r.json() };
+  const err = await readError(r);
+  const code = err.body && err.body.code;
+  // retryIn: a short wait (busy, or the per-minute limit) that the page sits out
+  // and then asks again. A used-up monthly allowance isn't one.
+  const wait = Number((err.body && err.body.retry_after_seconds) || err.retryAfter) || 0;
+  const passes = (r.status === 429 || r.status === 503) && code !== "quota_exceeded" && wait > 0 && wait <= VISION_MAX_WAIT;
+  return { ok: false, error: err.message, status: r.status, needsKey: r.status === 401 || code === "key_inactive", retryIn: passes ? wait : undefined, limited: code === "rate_limited" };
 }
 
 async function visionUsage(key) {

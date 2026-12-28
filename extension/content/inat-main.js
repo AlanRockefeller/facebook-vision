@@ -36,15 +36,17 @@
 
   // A name's copy icon: put it in the ID form, which Identify opens first if need be.
   // On an observation's own page the form is filled only if its tab is open.
+  // While you're writing a comment the name is for that, so the form is left alone;
+  // force (the v key, which copies nothing) fills it anyway.
   let fillPress = 0; // only the latest press may write
-  async function fillName(st, name) {
+  async function fillName(st, name, force) {
     const press = ++fillPress;
     const shownNow = () => {
       const cur = Inat.currentObservation(document, location);
       return cur && `inat:${cur.id}` === st.id ? cur : null;
     };
     let cur = shownNow();
-    if (!cur) return;
+    if (!cur || (!force && Inat.writingComment(cur.modal || document))) return;
     if (cur.modal && !Inat.idFormShown(cur.modal)) {
       if (!Inat.openIdForm(cur.modal)) return;
       for (let i = 0; i < 20 && !Inat.idFormShown(cur.modal); i++) {
@@ -54,7 +56,20 @@
       }
       if (!Inat.idFormShown(cur.modal)) return;
     }
-    Inat.fillTaxonName(cur.modal || document, name);
+    const scope = cur.modal || document;
+    if (!Inat.fillTaxonName(scope, name)) return;
+    // Then pick it from iNaturalist's list, as ↓ and Enter would. Not at once: until
+    // its own delay after typing (250 ms) is over, a pick would reopen the list.
+    const box = document.activeElement;
+    const typed = box.value;
+    await new Promise((r) => setTimeout(r, 400));
+    for (let i = 0; i < 100; i++) {
+      // You typed, left the box, moved on or pressed another name: it's yours.
+      if (press !== fillPress || !shownNow() || document.activeElement !== box || box.value !== typed) return;
+      const choice = Inat.taxonChoice(document, name);
+      if (choice) return choice.click();
+      await new Promise((r) => setTimeout(r, 50));
+    }
   }
 
   const core = window.FBVCore.makeCore({
@@ -69,7 +84,7 @@
     cardParent: () => (current && current.modal) || document.body,
     reload,
     tag,
-    fillName,
+    fillName: (st, name) => fillName(st, name),
     changed: (st) => queueChanged(st),
     barNote: (st) => queueNote(st),
   });
@@ -82,11 +97,14 @@
   // the → after that goes on from where you left off. Nothing moves without a press.
   // iNaturalist's own list isn't touched: a jump is a click on the observation's
   // tile in the grid behind the modal, and without that tile everything is as usual.
+  // On a later page of results the tile is gone, but what a click on it did is kept
+  // by inat-page.js, so an answer can still be opened there.
   let skipAhead = true; // setting
   const queue = new Map(); // obs id -> { st, starting, readyAt }: skipped, its answer not seen yet
   let readyCount = 0; // orders answers by when they came
   let detour = null; // { id, resume, last, seen }: an answer opened out of order; resume: the id to go on with (null: page done); seen: the answers opened since leaving off
   let held = null; // the last observation, where → has already said it's waiting
+  const kept = new Set(); // obs ids inat-page.js can open without their tile
   let ourClick = false; // a ‹, › or tile we press ourselves
   let runningWanted = false;
 
@@ -123,9 +141,11 @@
     if (e && !busy(e)) queue.delete(cur.id);
   }
 
-  // What's queued on this page of results: answers ready elsewhere (oldest first), and runs still going.
+  const ask = (target, type, id) => !target.dispatchEvent(new CustomEvent(type, { detail: id, bubbles: true, cancelable: true }));
+
+  // What's queued that we can open: answers ready elsewhere (oldest first), and runs still going.
   function queued(curId, order) {
-    const here = [...queue].filter(([id]) => order.includes(id));
+    const here = [...queue].filter(([id]) => order.includes(id) || kept.has(id));
     return {
       ready: here.filter(([id, e]) => id !== curId && e.readyAt).sort((a, b) => a[1].readyAt - b[1].readyAt).map(([id]) => id),
       waiting: here.filter(([, e]) => busy(e)).length,
@@ -147,7 +167,8 @@
   function nextStep(cur) {
     const order = Inat.gridTiles(document).map((t) => t.id);
     const at = order.indexOf(cur.id);
-    if (at < 0) return null;
+    // Not on this page: an answer from an earlier one, after which → starts the page.
+    if (!order.length || (at < 0 && !kept.has(cur.id))) return null;
     const { ready, waiting } = queued(cur.id, order);
     const from = detour && detour.id === cur.id ? detour : null; // looking at an answer that came back
     if (ready.length) {
@@ -177,10 +198,25 @@
 
   function openTile(id, modal) {
     const tile = Inat.gridTiles(document).find((t) => t.id === id);
-    if (!tile) return;
+    const { prev } = Inat.navButtons(modal);
+    if (!tile) {
+      if (!ask(document, "fbv-open", id)) {
+        // Can't be opened after all: forget it, so → works as usual.
+        kept.delete(id);
+        queue.delete(id);
+        detour = null;
+        return;
+      }
+      ourClick = true;
+      try {
+        if (prev) prev.click(); // empties the comment box, see below; from here it leads nowhere
+      } finally {
+        ourClick = false;
+      }
+      return;
+    }
     // Unlike the arrows, a tile leaves a half-typed comment in the box, where it
     // would sit on the wrong observation. ‹ empties it, and never ends the page.
-    const { prev } = Inat.navButtons(modal);
     // The tile is a link to a new tab; iNaturalist stops that, and so do we.
     const noTab = (e) => e.preventDefault();
     ourClick = true;
@@ -223,7 +259,7 @@
   function canSkip(cur) {
     if (!cur || !cur.modal) return false;
     const { prev, next } = Inat.navButtons(cur.modal);
-    return !!(prev && next) && Inat.gridTiles(document).some((t) => t.id === cur.id);
+    return !!(prev && next) && (kept.has(cur.id) || Inat.gridTiles(document).some((t) => t.id === cur.id));
   }
 
   // The button and the keys. (Run on the card stays on the observation.)
@@ -244,6 +280,8 @@
       queueChanged(st);
     });
     if (here) {
+      const tile = Inat.gridTiles(document).find((t) => t.id === id);
+      if (tile && ask(tile.link, "fbv-keep", id)) kept.add(id);
       const step = nextStep(cur);
       if (!step) {
         clickNext(cur.modal);
@@ -266,9 +304,14 @@
     take(step, cur);
   }
   // Going back, or opening a tile (the way back in after closing), ends a detour:
-  // from there → is as usual, even on the answer itself.
+  // from there → is as usual, even on the answer itself. On an answer from an earlier
+  // page, going back leads nowhere, so the detour stands.
+  const goingBack = () => {
+    const cur = Inat.currentObservation(document, location);
+    if (!cur || Inat.gridTiles(document).some((t) => t.id === cur.id)) detour = null;
+  };
   window.addEventListener("keyup", (e) => {
-    if (e.key === "ArrowLeft" && !typing(e)) detour = null;
+    if (e.key === "ArrowLeft" && !typing(e)) goingBack();
     if (e.key !== "ArrowRight" || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || typing(e)) return;
     onNext(e);
   }, true);
@@ -276,7 +319,8 @@
     if (ourClick || !e.target.closest) return;
     const nav = e.target.closest(".ObservationModal .nav-buttons .nav-button");
     if (nav && nav.classList.contains("next")) onNext(e);
-    else if (nav || e.target.closest(".ObservationsGrid")) detour = null;
+    else if (nav) goingBack();
+    else if (e.target.closest(".ObservationsGrid")) detour = null;
   }, true);
 
   function load(id) {
@@ -318,7 +362,7 @@
     st.bars.add(bar);
     shown = { st, bar };
     const [v, c] = bar.host.shadowRoot.querySelectorAll(".split button");
-    if (v) v.title += " · key: v";
+    if (v) v.title += " · key: v (again: put its top species in the ID form)";
     if (c) c.title += " · key: Shift+C";
   }
 
@@ -450,7 +494,8 @@
   // ------------------------------------------------------------ keyboard
 
   // v opens Vision and Shift+C (capital C) opens Codex on the observation shown,
-  // like pressing the button. Identify never sees either key, so lower-case c
+  // like pressing the button. With Vision's answer on the card, v puts its top
+  // species in the ID form instead. Identify never sees either key, so lower-case c
   // still comments, but its "Leaves" annotation keys (v n, v b, v g, v c) no
   // longer work: otherwise v then c, pressed quickly, would add "Colored Leaves"
   // instead of opening the comment box.
@@ -475,7 +520,10 @@
     const highlight = trusted && current.modal ? act.selectionIn(current.modal) : null;
     const st = posts.get(`inat:${current.id}`);
     if (st) {
-      act.clickTool(st, tool, highlight);
+      const top = tool === "vision" && !highlight && st.vision.status === "done" && core.cardState() === st
+        ? FBVVision.view(st.vision.data).species[0] : null;
+      if (top) fillName(st, top.name, true);
+      else act.clickTool(st, tool, highlight);
     } else {
       // Run it once the observation has loaded; v then Shift+C runs both.
       // Each press keeps its own highlight (or none); a new highlight retires the
@@ -497,10 +545,15 @@
     return !!Inat.currentObservation(document, location);
   }
 
+  let keyDown = null; // our key, while it's held
   // Identify (Mousetrap) listens to keypress and keyup as well as keydown.
   for (const type of ["keydown", "keypress", "keyup"]) {
     window.addEventListener(type, (e) => {
-      if (!ourKey(e)) return;
+      // v can move the focus to the species box: held down, it mustn't type there.
+      const held = type === "keydown" && e.repeat && e.key === keyDown;
+      if (type === "keyup" || (type === "keydown" && !e.repeat)) keyDown = null;
+      if (!held && !ourKey(e)) return;
+      if (type === "keydown") keyDown = e.key;
       e.stopPropagation();
       e.preventDefault();
       if (type === "keydown" && !e.repeat) openTool(TOOL_KEYS[e.key], window.FBVUi.trusted(e));

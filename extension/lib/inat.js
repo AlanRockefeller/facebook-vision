@@ -105,6 +105,13 @@
     return !!f && (!tab || tab.classList.contains("active"));
   }
 
+  // A name as iNaturalist writes it: no rank below species, so Amanita muscaria
+  // subsp. flavivolvata is Amanita muscaria flavivolvata. Of several, the lowest stays.
+  function plainName(name) {
+    return String(name).trim().replace(/\s+/g, " ")
+      .replace(/^([A-Z][a-z-]+ (?:× ?|x )?[a-z][a-z-]+)(?: (?:subspecies|subsp|ssp|variety|varietas|var|subvar|forma|form|fo|f|subf)\.? ([a-z][a-z-]+))+(?= |$)/, "$1 $2");
+  }
+
   // Put a name in the open ID form's species box, as typing it would: iNaturalist
   // lists its matches and you pick one. False when no ID form is open.
   function fillTaxonName(scope, name) {
@@ -121,9 +128,29 @@
     if (!box) return false;
     const W = box.ownerDocument.defaultView;
     box.focus(); // its list of matches opens only while it has the focus
-    Object.getOwnPropertyDescriptor(W.HTMLInputElement.prototype, "value").set.call(box, name);
+    Object.getOwnPropertyDescriptor(W.HTMLInputElement.prototype, "value").set.call(box, plainName(name));
     box.dispatchEvent(new W.Event("input", { bubbles: true }));
     return true;
+  }
+
+  // iNaturalist's list of matches, once it's up: the entry for exactly this name, to
+  // click. Null when there's none (a synonym, a provisional name), when two taxa
+  // share the name, or when you've already moved to an entry yourself.
+  const GROUPS = /^(complex|subgenus|section|subsection)$/i; // can share a species' or genus's name
+  function taxonChoice(doc, name) {
+    const menu = [...doc.querySelectorAll("ul.ac-menu")].find((m) => m.style.display !== "none" && m.querySelector("li.ac-result"));
+    if (!menu || menu.querySelector("li.active")) return null;
+    const want = plainName(name);
+    const found = [...menu.querySelectorAll("li.ac-result .ac[data-taxon-id]")].filter((ac) => {
+      // The name is in the title or, under a common name, in the subtitle. Above
+      // species it has its rank before it; a bare title has its rank as subtitle.
+      const spans = [...ac.querySelectorAll(".title, .subtitle")].map((s) => s.textContent.trim().replace(/\s+/g, " "));
+      const at = spans.findIndex((t) => t === want || (t.endsWith(" " + want) && !t.slice(0, -want.length - 1).includes(" ")));
+      if (at < 0) return false;
+      const rank = spans[at] === want ? spans[1 - at] || "" : spans[at].slice(0, -want.length - 1);
+      return !GROUPS.test(rank);
+    });
+    return found.length === 1 ? found[0].querySelector(".ac-label") : null;
   }
 
   // The text box that is open: the ID's remark, else the comment box.
@@ -157,6 +184,18 @@
     if (newer.length) return newer.pop();
     if (last && (last.box === main || open.includes(last.box))) return last.box;
     return open.pop() || main;
+  }
+
+  // Is a comment (or an ID's remark, or an edit of either) being written? Yes with
+  // the focus in its box, or with text in an open one when the focus has gone
+  // elsewhere; but not with the focus in the ID form's species box.
+  function writingComment(scope) {
+    const el = scope.ownerDocument ? scope.ownerDocument.activeElement : scope.activeElement;
+    const boxes = [commentBox(scope), ...editBoxes(scope)].filter(Boolean);
+    if (boxes.includes(el)) return true;
+    const f = idForm(scope);
+    if (f && el && el === f.querySelector("input[name='taxon_name']")) return false;
+    return boxes.some((b) => b.value.trim());
   }
 
   // Identify's Comment button, which opens its comment box.
@@ -344,7 +383,7 @@
 
   const api = {
     idFromHref, currentObservation, gridTiles, navButtons, photoUrl, observationInfo, placeOf,
-    currentUser, proposedTaxon, fillTaxonName, openIdForm, idFormShown, commentBox, editBoxes, boxFocus, activeBox, openCommentBox, lastTaxonOf, mentionTargets, addMentions,
+    currentUser, proposedTaxon, plainName, fillTaxonName, taxonChoice, openIdForm, idFormShown, commentBox, editBoxes, boxFocus, activeBox, openCommentBox, writingComment, lastTaxonOf, mentionTargets, addMentions,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.FBVInat = api;

@@ -301,10 +301,11 @@
       this.renderCodex();
     }
 
-    // The icon left of a name: copies it and, on iNaturalist, puts it in the open ID form.
+    // The icon left of a name: copies it and, on iNaturalist, puts it in the ID form
+    // unless you're writing a comment.
     copyBtn(name) {
       const st = this.st;
-      const title = st.info.site === "inat" ? "Copy this name and put it in the ID form" : "Copy this name";
+      const title = st.info.site === "inat" ? "Copy this name and put it in the ID form (only copied while you're writing a comment)" : "Copy this name";
       const b = h("button", { class: "cp", type: "button", title, "aria-label": `Copy ${name}` }, copyIcon());
       // The press leaves the focus where it is: leaving iNaturalist's name box empties it.
       b.addEventListener("mousedown", (e) => e.preventDefault());
@@ -568,8 +569,9 @@
         return;
       }
       if (t.status === "running") {
+        if (t.waiting) sec.append(h("div", { class: "muted" }, t.waiting));
         if (!t.data) {
-          sec.append(h("div", { class: "muted" }, "Asking Vision…"));
+          if (!t.waiting) sec.append(h("div", { class: "muted" }, "Asking Vision…"));
           return;
         }
         // The answer still shown was asked with the place and date as they were: say
