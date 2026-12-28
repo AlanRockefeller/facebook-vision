@@ -265,7 +265,7 @@ test("no skipping when it's turned off, or when the page has no grid to come bac
   }
 });
 
-test("an answer left by ‹, ← or a tile, then opened again, goes on as usual, however quickly", async () => {
+test("an answer left by a tile, then opened again, goes on as usual; left by ‹ or ←, → returns to it and goes on from there", async () => {
   for (const wait of [0, 400]) {
     for (const leave of ["close", "tile", "‹", "←"]) {
       const { w, doc, at, press, right, answer, v } = await setup();
@@ -290,13 +290,13 @@ test("an answer left by ‹, ← or a tile, then opened again, goes on as usual,
         } else {
           if (leave === "←") press("ArrowLeft");
           else doc.querySelector(".nav-button:not(.next)").click();
-          assert.equal(at(), "1");
+          assert.equal(at(), "3", "the one you were on when the answer came");
           await sleep(wait);
           assert.equal(right(), "2");
         }
         await sleep(wait);
         assert.equal(at(), "2");
-        assert.equal(right(), "3", `${leave}, ${wait} ms`);
+        assert.equal(right(), leave === "‹" || leave === "←" ? "4" : "3", `${leave}, ${wait} ms`);
       } finally {
         w.close();
       }
@@ -304,8 +304,8 @@ test("an answer left by ‹, ← or a tile, then opened again, goes on as usual,
   }
 });
 
-test("answers that are also next in line aren't opened twice", async () => {
-  const { w, press, at, right, answer, v } = await setup();
+test("answers seen on the way back aren't opened again", async () => {
+  const { w, page, press, at, right, answer, v } = await setup();
   try {
     right();
     await v(); // 2
@@ -314,9 +314,11 @@ test("answers that are also next in line aren't opened twice", async () => {
     assert.equal(at(), "1");
     await answer("3");
     await answer("2");
-    assert.equal(right(), "3");
     assert.equal(right(), "2");
+    assert.equal(right(), "3");
     assert.equal(right(), "4", "both have been seen");
+    right();
+    assert.equal(page.finished, true);
   } finally {
     w.close();
   }
@@ -395,8 +397,12 @@ test("answers from an earlier page of results come back on a later one", async (
     assert.match(card(), /Observation 2\b/);
     assert.match(card(), /Panaeolus/);
     press("ArrowLeft");
+    assert.equal(at(), "6", "back to where you were");
     doc.querySelector(".nav-button:not(.next)").click();
-    assert.equal(at(), "2", "nothing to go back to");
+    assert.equal(at(), "5");
+    press("ArrowLeft");
+    assert.equal(at(), "4", "and on into the earlier page");
+    for (const id of ["5", "6", "2"]) assert.equal(right(), id);
     await answer("1");
     assert.equal(right(), "1", "a second one straight after");
     press("C", { shiftKey: true });
@@ -421,6 +427,67 @@ test("without iNaturalist's handlers, answers from an earlier page don't come ba
     assert.equal(at(), "5");
     assert.equal(right(), "6");
     assert.equal(right(), "7");
+  } finally {
+    w.close();
+  }
+});
+
+test("← and → go through what you've seen, in that order, answers and others mixed", async () => {
+  const { w, press, at, right, answer, v, card, note } = await setup();
+  const left = () => { press("ArrowLeft"); return at(); };
+  try {
+    await v(); // 1, on to 2
+    await sleep(1300);
+    await answer("1");
+    assert.equal(right(), "1");
+    assert.equal(right(), "3");
+    assert.equal(left(), "1", "the answer, seen just before");
+    assert.match(card(), /Panaeolus/);
+    assert.equal(left(), "2");
+    assert.equal(card(), null, "nothing run on it");
+    assert.equal(left(), "1", "before the first: the page's own order");
+    assert.equal(right(), "2");
+    assert.equal(right(), "3");
+    assert.equal(right(), "4");
+  } finally {
+    w.close();
+  }
+});
+
+test("an answer that comes while you've gone back waits for the end; v from there goes on one step", async () => {
+  const { w, press, at, right, answer, v, note } = await setup();
+  const left = () => { press("ArrowLeft"); return at(); };
+  try {
+    await v(); // 1
+    right();
+    assert.equal(at(), "3");
+    await sleep(1300);
+    assert.equal(left(), "2");
+    for (let i = 0; i < 100 && note() === null; i++) await sleep(50);
+    await answer("1");
+    assert.match(note(), /1 answer ready, once →/);
+    await v(); // 2
+    assert.equal(at(), "3");
+    assert.equal(right(), "1");
+    assert.equal(right(), "4");
+  } finally {
+    w.close();
+  }
+});
+
+test("a tile you open goes to the end of what you've seen", async () => {
+  const { w, doc, press, at, right } = await setup();
+  try {
+    right();
+    doc.querySelector('a.media[href="/observations/4"]').click();
+    press("ArrowLeft");
+    assert.equal(at(), "2");
+    press("ArrowLeft");
+    assert.equal(at(), "1");
+    press("ArrowLeft");
+    assert.equal(at(), "1", "nothing before it");
+    assert.equal(right(), "2");
+    assert.equal(right(), "4");
   } finally {
     w.close();
   }
