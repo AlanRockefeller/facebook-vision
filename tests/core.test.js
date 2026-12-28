@@ -411,3 +411,37 @@ test("Vision keeps turning a run away: it goes on waiting, and gives up after 15
   await until(() => st.vision.status === "error");
   assert.match(st.vision.error, /too many photos/);
 });
+
+test("Vision's next try would be after the 15 minutes: gives up now, not after the wait", async () => {
+  const { w, core, st, vision } = setup();
+  core.act.runVision(st);
+  await tick();
+  vision[0].resolve(LIMITED);
+  await until(() => vision.length === 2);
+  const real = w.Date.now;
+  w.Date.now = () => real() + 14 * 60e3;
+  vision[1].resolve(Object.assign({}, LIMITED, { retryIn: 299 }));
+  await until(() => st.vision.status === "error");
+});
+
+test("a Vision request that never answers fails, and the line behind it moves on", async () => {
+  const { w, core, st, vision, post } = setup();
+  const b = post("fb:2");
+  core.act.runVision(st);
+  await tick();
+  vision[0].resolve(LIMITED);
+  await until(() => st.vision.waiting);
+  core.act.runVision(b);
+  const real = w.setTimeout;
+  w.setTimeout = (f, ms, ...a) => real(f, ms === 3 * 60e3 ? 30 : ms, ...a);
+  await until(() => vision.length === 2);
+  await until(() => st.vision.status === "error");
+  assert.match(st.vision.error, /didn't answer/);
+  await until(() => vision.length === 3);
+  assert.equal(vision[2].msg.postId, "fb:2");
+  vision[2].resolve({ ok: true, data: ANSWER });
+  await until(() => b.vision.status === "done");
+  vision[1].resolve({ ok: true, data: ANSWER });
+  await tick();
+  assert.equal(st.vision.status, "error", "a late answer changes nothing");
+});

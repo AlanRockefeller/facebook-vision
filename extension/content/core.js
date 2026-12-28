@@ -147,6 +147,7 @@
     // up early, it would come back in Identify as if it had been answered. While any
     // run waits, the others line up behind it, so they go one at a time and in order.
     const VISION_PATIENCE = 15 * 60e3; // from a run's turn in the line, so one that can never pass doesn't block the rest
+    const VISION_ANSWER = 3 * 60e3; // a request with no reply by then has failed; it mustn't block the line
     let visionHold = 0; // when Vision said it takes photos again
     let visionLimited = false; // that wait is for the photo limit, not for a busy server
     let visionWaiting = 0;
@@ -184,13 +185,18 @@
           say("");
           st.visionRerun = false; // this request carries the place and date as they are now
           st.visionAsked = askedFor(st);
-          let r;
+          let r, timer;
           try {
-            r = await browser.runtime.sendMessage({
-              type: "vision", postId: st.id, photos: st.info.visionPhotos || st.info.photos, place: st.place, date: st.date,
-            });
+            r = await Promise.race([
+              browser.runtime.sendMessage({
+                type: "vision", postId: st.id, photos: st.info.visionPhotos || st.info.photos, place: st.place, date: st.date,
+              }),
+              new Promise((res) => (timer = setTimeout(res, VISION_ANSWER, { ok: false, error: "MycoMap Vision didn't answer. Try again." }))),
+            ]);
           } catch (e) {
             r = { ok: false, error: e.message || String(e) };
+          } finally {
+            clearTimeout(timer);
           }
           // Its wait is rounded, so allow a little more.
           const again = r && !r.ok && r.retryIn > 0;
@@ -199,7 +205,7 @@
             visionLimited = !!r.limited;
           }
           if (st.vision !== run) return null;
-          if (!again || Date.now() >= giveUp) return r || { ok: false };
+          if (!again || visionHold > giveUp) return r || { ok: false };
         }
       } finally {
         if (leave) {

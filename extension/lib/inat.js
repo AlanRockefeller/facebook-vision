@@ -109,7 +109,7 @@
   // subsp. flavivolvata is Amanita muscaria flavivolvata. Of several, the lowest stays.
   function plainName(name) {
     return String(name).trim().replace(/\s+/g, " ")
-      .replace(/^([A-Z][a-z-]+ [a-z][a-z-]+)(?: (?:subspecies|subsp|ssp|variety|varietas|var|subvar|forma|form|fo|f|subf)\.? ([a-z][a-z-]+))+(?= |$)/, "$1 $2");
+      .replace(/^([A-Z][a-z-]+ (?:× ?|x )?[a-z][a-z-]+)(?: (?:subspecies|subsp|ssp|variety|varietas|var|subvar|forma|form|fo|f|subf)\.? ([a-z][a-z-]+))+(?= |$)/, "$1 $2");
   }
 
   // Put a name in the open ID form's species box, as typing it would: iNaturalist
