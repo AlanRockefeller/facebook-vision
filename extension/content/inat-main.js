@@ -123,6 +123,7 @@
       detour = held = null;
       trail = [];
       pos = -1;
+      dropUnused();
       if (shown) shown.bar.update();
     }
   });
@@ -156,6 +157,16 @@
     if (tile && ask(tile.link, "fbv-keep", id)) kept.add(id);
   }
 
+  // Let go of the ones neither the trail nor a run needs any more.
+  function dropUnused() {
+    const seen = new Set(trail);
+    for (const id of kept) {
+      if (seen.has(id) || queue.has(id)) continue;
+      kept.delete(id);
+      ask(document, "fbv-drop", id);
+    }
+  }
+
   const canOpen = (id) => kept.has(id) || Inat.gridTiles(document).some((t) => t.id === id);
 
   // You're on this observation. Reached along the trail it's already the current
@@ -167,30 +178,34 @@
     if (trail.length > TRAIL_MAX) trail.shift();
     pos = trail.length - 1;
     keep(id);
+    dropUnused();
   }
 
-  // One step back (-1) or forth (1) along the trail. False when it ends here.
+  // One step back (-1) or forth (1) along the trail, past any that can't be opened.
+  // False when it ends here.
   function flip(d, cur) {
     visit(cur.id);
-    while (trail[pos + d] && !canOpen(trail[pos + d])) {
-      trail.splice(pos + d, 1);
-      if (d < 0) pos--;
-    }
-    let id = trail[pos + d];
-    if (!id && d < 0) {
-      // Before the first one: the one before it on the page.
-      const order = Inat.gridTiles(document).map((t) => t.id);
-      id = order[order.indexOf(cur.id) - 1];
-      if (id) trail = [id, ...trail.filter((t) => t !== id)];
-    }
-    if (!id) return false;
-    pos = trail.indexOf(id);
-    if (!openObservation(id, cur)) {
+    for (;;) {
+      let id = trail[pos + d];
+      if (!id && d < 0) {
+        // Before the first one: the one before it on the page.
+        const order = Inat.gridTiles(document).map((t) => t.id);
+        id = order[order.indexOf(cur.id) - 1];
+        if (id) {
+          trail = [id, ...trail.filter((t) => t !== id)].slice(0, TRAIL_MAX);
+          keep(id);
+          dropUnused();
+        }
+      }
+      if (!id) return false;
+      pos = trail.indexOf(id);
+      if (canOpen(id) && openObservation(id, cur)) {
+        moved();
+        return true;
+      }
       trail = trail.filter((t) => t !== id);
       pos = trail.indexOf(cur.id);
     }
-    moved();
-    return true;
   }
 
   // What's queued that we can open: answers ready elsewhere (oldest first), and runs still going.
@@ -270,7 +285,6 @@
         // Can't be opened after all: forget it, so → works as usual.
         kept.delete(id);
         queue.delete(id);
-        detour = null;
         return false;
       }
       clickNav(prev); // empties the comment box, see below; from here it leads nowhere
@@ -304,8 +318,7 @@
       const now = Inat.currentObservation(document, location);
       if (now && now.modal) clickNext(now.modal); // iNaturalist's "finished" box
     } else {
-      detour = step.detour;
-      openTile(step.go, cur.modal);
+      detour = openTile(step.go, cur.modal) ? step.detour : null;
     }
     moved();
   }

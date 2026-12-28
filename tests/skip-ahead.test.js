@@ -492,3 +492,82 @@ test("a tile you open goes to the end of what you've seen", async () => {
     w.close();
   }
 });
+
+test("observations reached by ← before the first one are still there from a later page", async () => {
+  const { w, doc, press, at, setting, results } = await setup();
+  const left = () => { press("ArrowLeft"); return at(); };
+  try {
+    setting(false); // so that 4 is the first one seen
+    doc.querySelector('a.media[href="/observations/4"]').click();
+    setting(true);
+    assert.equal(left(), "3");
+    assert.equal(left(), "2");
+    for (const id of ["3", "4"]) { press("ArrowRight"); assert.equal(at(), id); }
+    results(["5", "6"]);
+    await sleep(1300);
+    for (const id of ["4", "3", "2"]) assert.equal(left(), id);
+  } finally {
+    w.close();
+  }
+});
+
+test("← before the first one keeps the trail to 200", async () => {
+  const { w, press, at, right, results } = await setup();
+  try {
+    results(Array.from({ length: 230 }, (_, i) => String(1000 + i)));
+    for (let i = 1; i < 230; i++) right();
+    assert.equal(at(), "1229");
+    for (let i = 0; i < 209; i++) press("ArrowLeft"); // 199 along the trail, 10 before it
+    assert.equal(at(), "1020");
+    results(["5", "6"]); // from here only the trail leads to them
+    await sleep(1300);
+    let n = 0;
+    for (let last = null; last !== at(); n++) { last = at(); press("ArrowLeft"); }
+    assert.equal(at(), "1021", "5 took the place of the oldest");
+    assert.equal(n, 200);
+  } finally {
+    w.close();
+  }
+});
+
+test("one that can't be opened any more is passed over in the same press, and a waiting answer stays", async () => {
+  const { w, doc, press, at, right, answer, v, results } = await setup();
+  try {
+    await v(); // 1
+    right(); // 3
+    right(); // 4
+    results(["5", "6"]);
+    await sleep(1300);
+    for (const id of ["3", "4"]) doc.dispatchEvent(new w.CustomEvent("fbv-drop", { detail: id }));
+    press("ArrowLeft");
+    assert.equal(at(), "2");
+    assert.equal(right(), "5");
+    await answer("1");
+    assert.equal(right(), "1");
+  } finally {
+    w.close();
+  }
+});
+
+test("a waiting answer outlasts any number of others seen; the trail holds 200", async () => {
+  const { w, doc, press, at, right, answer, v, results } = await setup();
+  try {
+    await v(); // 1
+    const ids = Array.from({ length: 310 }, (_, i) => String(1000 + i));
+    results(ids);
+    let dropped = 0;
+    doc.addEventListener("fbv-drop", () => dropped++);
+    for (let i = 1; i < ids.length; i++) right();
+    assert.equal(at(), "1309");
+    assert.ok(dropped >= 100, `${dropped} let go`);
+    results(["5", "6"]);
+    await sleep(1300);
+    await answer("1");
+    assert.equal(right(), "1");
+    let n = 0;
+    for (let last = null; last !== at(); n++) { last = at(); press("ArrowLeft"); }
+    assert.equal(n, 200, "199 steps, and one that leads nowhere");
+  } finally {
+    w.close();
+  }
+});
