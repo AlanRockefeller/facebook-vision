@@ -142,6 +142,73 @@
       }, 1000);
     }
 
+    // Vision takes 20 photos a minute, over all your use of it. A run it turns away
+    // for now waits as long as it says and is sent again, as often as it takes: given
+    // up early, it would come back in Identify as if it had been answered. While any
+    // run waits, the others line up behind it, so they go one at a time and in order.
+    const VISION_PATIENCE = 15 * 60e3; // from a run's turn in the line, so one that can never pass doesn't block the rest
+    let visionHold = 0; // when Vision said it takes photos again
+    let visionLimited = false; // that wait is for the photo limit, not for a busy server
+    let visionWaiting = 0;
+    let visionLine = Promise.resolve();
+
+    // Vision's reply, or null when the run was replaced meanwhile.
+    async function askVision(st, run) {
+      let leave = null; // set while in line
+      let giveUp = 0;
+      const say = (waiting) => { // why it waits; "" while it's being asked
+        if ((run.waiting || "") === waiting) return;
+        run.waiting = waiting;
+        refresh(st, "vision");
+      };
+      try {
+        for (;;) {
+          if (!leave && (visionWaiting || Date.now() < visionHold)) {
+            const ahead = visionLine;
+            visionWaiting++;
+            visionLine = new Promise((r) => (leave = r));
+            say("In line: another observation goes to Vision first.");
+            await ahead;
+          }
+          giveUp ||= Date.now() + VISION_PATIENCE;
+          if (st.vision === run && Date.now() < visionHold) {
+            const at = new Date(visionHold).toLocaleTimeString();
+            say(visionLimited
+              ? `Vision's limit of 20 photos a minute is reached (all your use of Vision counts). Trying again at ${at}.`
+              : `Vision is busy. Trying again at ${at}.`);
+          }
+          while (st.vision === run && Date.now() < visionHold) {
+            await new Promise((r) => setTimeout(r, Math.min(1000, visionHold - Date.now())));
+          }
+          if (st.vision !== run) return null;
+          say("");
+          st.visionRerun = false; // this request carries the place and date as they are now
+          st.visionAsked = askedFor(st);
+          let r;
+          try {
+            r = await browser.runtime.sendMessage({
+              type: "vision", postId: st.id, photos: st.info.visionPhotos || st.info.photos, place: st.place, date: st.date,
+            });
+          } catch (e) {
+            r = { ok: false, error: e.message || String(e) };
+          }
+          // Its wait is rounded, so allow a little more.
+          const again = r && !r.ok && r.retryIn > 0;
+          if (again) {
+            visionHold = Math.max(visionHold, Date.now() + r.retryIn * 1000 + 500);
+            visionLimited = !!r.limited;
+          }
+          if (st.vision !== run) return null;
+          if (!again || Date.now() >= giveUp) return r || { ok: false };
+        }
+      } finally {
+        if (leave) {
+          visionWaiting--;
+          leave();
+        }
+      }
+    }
+
     async function runVision(st) {
       if (st.vision.status === "running") return;
       st.vision = { status: "running", data: st.vision.data };
@@ -151,18 +218,9 @@
       if (st.vision !== run) return;
       applyGroupPlace(st);
       refresh(st, "meta"); // the re-read may have brought a place or more photos
-      st.visionRerun = false; // this request carries the place and date as they are now
-      st.visionAsked = askedFor(st);
-      let r;
-      try {
-        r = await browser.runtime.sendMessage({
-          type: "vision", postId: st.id, photos: st.info.visionPhotos || st.info.photos, place: st.place, date: st.date,
-        });
-      } catch (e) {
-        r = { ok: false, error: e.message || String(e) };
-      }
-      if (st.vision !== run) return;
-      st.vision = r && r.ok ? { status: "done", data: r.data } : { status: "error", error: (r && r.error) || "Vision failed.", needsKey: r && r.needsKey };
+      const r = await askVision(st, run);
+      if (!r) return;
+      st.vision = r.ok ? { status: "done", data: r.data } : { status: "error", error: r.error || "Vision failed.", needsKey: r.needsKey };
       // The place or date changed while this request was out: its answer is for the
       // old ones, so ask again (same client_ref, so it isn't charged twice).
       if (st.visionRerun) return runVision(st);

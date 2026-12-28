@@ -3,6 +3,7 @@
 A Firefox and Chromium extension that puts a **[Vision | Codex]** button on every Facebook post with photos.
 
 - **Vision** sends the post's photos to [MycoMap Vision](https://vision.mycomap.org) and shows its answer in a few seconds.
+  - When Vision is busy or its per-minute photo limit is reached, the request waits and is sent by itself, for up to 15 minutes. Others started meanwhile line up behind it. The card says why it waits and when it tries again. Keep the tab open. MycoMap's limit is 20 photos a minute per member, over all your tokens, and one identification sends up to 10.
 - **Codex** runs the local `codex` CLI on your ChatGPT login. It reads the photos, the post text, the group name and the visible comments, and takes about 20–60 s.
 
 You can press either half or both. Each post gets one result card with a section for each tool.
@@ -65,12 +66,14 @@ The read-only sandbox alone isn't enough: it still lets commands read any file o
 - **Skipping ahead (Identify):** starting Vision or Codex with its key or button moves on to the next observation while it runs.
   - Once there's an answer (or an error), the next → or › opens that observation with its card. The → after that goes on from where you left off. Several answers come in the order they finished. Nothing moves until you press.
   - The text beside the button says how many are running or ready.
-  - On the last observation of the page, → first says it's waiting for the runs still going; → again moves on. Answers can only come back while their page of results is loaded.
+  - On the last observation of the page, → first says it's waiting for the runs still going; → again moves on.
+  - An answer that comes after you've moved to another page of results opens there the same way: → shows the earlier observation, and the → after that goes on from where you were. That works until the tab is reloaded.
   - For both tools on one observation, press the second key when the first answer comes back. **Run** on the card doesn't skip.
-  - It works by clicking the observation's tile in the grid behind the open one. If iNaturalist changes that grid, → works as usual.
+  - It works by clicking the observation's tile in the grid behind the open one, or, on a later page, by calling the click handler that tile had. If iNaturalist changes that grid, → works as usual; if only the handler can't be found, answers come back just on their own page.
   - Turn it off in the settings.
 - **Keys** (when an observation is open):
   - `v` opens Vision. Identify never sees it, so its "Leaves" annotation keys (`v n`, `v b`, `v g`, `v c`) don't work while the extension is on.
+    - With Vision's answer on the card, `v` again puts its top species in the ID form, opening the form if needed (on an observation's own page, only if its ID tab is open). It's picked from iNaturalist's list for you (see below); Save yourself. With the card closed, `v` brings it back first; with a place highlighted, `v` looks that up instead.
   - `Shift+C` opens Codex. Identify never sees it.
   - Lower-case `c` still opens Identify's comment box.
   - Keys typed into a text box are ignored.
@@ -96,8 +99,10 @@ The read-only sandbox alone isn't enough: it still lets commands read any file o
     Each name, including the ones that also matched, links to up to three of its specimens and to the MycoMap sequence that matched. A specimen can have more than one sequence, and the odd one out is often why another name turns up. A name from another genus with at most a fifth of the winner's specimens is shown as a small footnote, as probably mislabelled or contaminated.
   - **How often it agrees:** on 400 random validated observations, with their own sequences left out, 355 got their validated name, 18 another name and 27 no single name (December 2026).
 - **Copying a name:** the small icon left of each name on the card copies it (on Facebook too).
-  - In Identify it also opens the ID form (from any tab) if it isn't open. A half-written comment is kept, and is back when you press Comment. On an observation's own page, the form is filled only if its ID tab is open.
-  - The name goes in the form's species box, replacing any taxon already picked there, and iNaturalist lists its matches. Pick one, then Save yourself: iNaturalist only accepts a name picked from its list, and empties the box if you leave it without picking.
+  - In Identify it also opens the ID form (from any tab) if it isn't open. On an observation's own page, the form is filled only if its ID tab is open.
+  - While you're writing a comment, an ID's remark or an edit of either, the name is only copied, and the ID form is left alone. That means the cursor is in that text box, or the open box has text in it. To fill the ID form anyway, click its species box first.
+  - iNaturalist writes names without a rank below species, so *Amanita muscaria* subsp. *flavivolvata* goes in the ID form as *Amanita muscaria flavivolvata*. The copied text keeps the "subsp.".
+  - The name goes in the form's species box, replacing any taxon already picked there, and iNaturalist lists its matches. The one with exactly that name is picked for you, then Save yourself. When there's none (a synonym or provisional name), or two taxa share the name, the list stays open for you to pick: iNaturalist only accepts a name picked from its list, and empties the box if you leave it without picking.
 - **Opening a name:** click a name on the card to open its iNaturalist page, with its photos, in a new tab. Provisional names (`sp. 'CA01'`) open iNaturalist's taxon search instead.
 - **Tagging (the card's T):** the small grey **T** in the card's top-left corner is a button. It adds `@username` mentions to iNaturalist's open text box for everyone who has commented on or identified the observation, except:
   - you;
@@ -163,6 +168,7 @@ python3 host/fbvision_host.py --selftest photo.jpg "found under oaks near Santa 
 - `extension/lib/inat.js` holds everything it knows about iNaturalist: the modal's selectors (`.ObservationModal`, `a.permalink`, `.obs-modal-header`) and how the API's observation becomes a card.
 - `extension/content/core.js` holds the per-post state and actions shared by both sites.
 - `extension/content/inat-main.js` puts the button on the open observation and keeps it in step with next/previous.
+- `extension/content/inat-page.js` runs in iNaturalist's own page, and opens an observation whose page of results is gone.
 - `extension/content/ui.js` draws the button and the card.
 - `extension/content/main.js` finds Facebook posts and puts the buttons in.
 - `extension/background.js` downloads and resizes photos, calls Vision and the iNaturalist API, geocodes places, and talks to the helper.

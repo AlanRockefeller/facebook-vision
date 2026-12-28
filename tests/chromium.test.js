@@ -26,7 +26,9 @@ test("Chromium build: MV3 manifest from Firefox's, every referenced file present
     assert.deepEqual(m.action, FF.browser_action);
     assert.equal(m.background.service_worker, "sw.js");
     m.content_scripts.forEach((cs, i) => {
-      assert.deepEqual(cs.js, ["compat.js", ...FF.content_scripts[i].js]);
+      const own = FF.content_scripts[i].world === "MAIN" ? [] : ["compat.js"];
+      assert.equal(cs.world, FF.content_scripts[i].world);
+      assert.deepEqual(cs.js, [...own, ...FF.content_scripts[i].js]);
       assert.deepEqual(cs.matches, FF.content_scripts[i].matches);
     });
     const sw = fs.readFileSync(path.join(out, "sw.js"), "utf8");
@@ -164,4 +166,21 @@ test("two letters are looked up as a US state", async () => {
   assert.match(fetched[1], /&state=New%20York$/);
   assert.match(fetched[2], /&q=zz$/, "not a state: an ordinary search");
   assert.match(fetched[3], /&q=Ore$/);
+});
+
+test("Vision turned away: a short wait is passed on, a used-up allowance or a long wait is an error", async () => {
+  const { ctx } = loadWorker();
+  ctx.FormData = FormData;
+  vm.runInContext('resized = async () => new Blob(["x"]); settings = async () => ({ visionKey: "k" });', Object.assign(ctx, { Blob }));
+  const ask = (status, body) => {
+    ctx.fetch = async () => ({ ok: false, status, json: async () => body, headers: { get: () => null } });
+    return ctx.identifyVision({ postId: "1", photos: ["u"] });
+  };
+  assert.equal((await ask(429, { code: "rate_limited", retry_after_seconds: 36 })).retryIn, 36);
+  assert.equal((await ask(429, { code: "rate_limited", retry_after_seconds: 36 })).limited, true);
+  assert.equal((await ask(503, { code: "busy", retry_after_seconds: 5 })).limited, false);
+  assert.equal((await ask(503, { code: "busy", retry_after_seconds: 5 })).retryIn, 5);
+  assert.equal((await ask(429, { code: "quota_exceeded", retry_after_seconds: 36 })).retryIn, undefined);
+  assert.equal((await ask(429, { code: "rate_limited", retry_after_seconds: 5000 })).retryIn, undefined);
+  assert.equal((await ask(400, {})).retryIn, undefined);
 });

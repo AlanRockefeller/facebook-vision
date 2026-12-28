@@ -28,7 +28,8 @@ function chromiumManifest(ff) {
     permissions: ff.permissions.filter((p) => !isHost(p)),
     host_permissions: ff.permissions.filter(isHost),
     background: { service_worker: "sw.js" },
-    content_scripts: ff.content_scripts.map((cs) => Object.assign({}, cs, { js: ["compat.js", ...cs.js] })),
+    // Not in the page's own world: it has no extension APIs, and `browser` isn't ours to define there.
+    content_scripts: ff.content_scripts.map((cs) => (cs.world === "MAIN" ? cs : Object.assign({}, cs, { js: ["compat.js", ...cs.js] }))),
     action: ff.browser_action,
     options_ui: ff.options_ui,
     icons: ff.icons,

@@ -11,33 +11,53 @@ const { JSDOM } = require("jsdom");
 const Inat = require("../extension/lib/inat.js");
 
 const EXT = path.join(__dirname, "../extension");
-const SCRIPTS = ["lib/inat.js", "lib/vision-view.js", "content/ui.js", "content/core.js", "content/inat-main.js"];
+const SCRIPTS = ["content/inat-page.js", "lib/inat.js", "lib/vision-view.js", "content/ui.js", "content/core.js", "content/inat-main.js"];
 const OBS = JSON.parse(fs.readFileSync(path.join(__dirname, "data/inat-observation.json"), "utf8"));
 const ANSWER = JSON.parse(fs.readFileSync(path.join(__dirname, "data/vision-answer.json"), "utf8"));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const IDS = ["1", "2", "3", "4"];
+const FIRST = ["1", "2", "3", "4"];
 
-async function setup({ stored = {}, tiles = true, geocode } = {}) {
+async function setup({ stored = {}, tiles = true, geocode, react = true } = {}) {
   const html = fs.readFileSync(path.join(__dirname, "data/inat-identify.html"), "utf8").replaceAll("1234567", "1");
   const w = new JSDOM(html, { url: "https://www.inaturalist.org/observations/identify", runScripts: "outside-only" }).window;
   const doc = w.document;
   const listeners = [];
   const vision = {}; // obs id -> resolve
+  let IDS = FIRST;
   const page = { at: 0, draft: "", finished: false, tabs: 0 };
-  const show = () => { for (const a of doc.querySelectorAll('.ObservationModal a[href^="/observations/"]')) a.setAttribute("href", "/observations/" + IDS[page.at]); };
+  const show = () => { for (const a of doc.querySelectorAll('.ObservationModal a[href^="/observations/"]')) a.setAttribute("href", "/observations/" + (page.gone || IDS[page.at])); };
   const step = (d) => {
     page.draft = "";
+    if (page.gone) { // not in the results: › opens the first, ‹ does nothing
+      if (d < 0) return;
+      page.gone = null;
+      page.at = -1;
+    }
     if (page.at + d >= IDS.length) page.finished = true;
     else if (page.at + d >= 0) page.at += d;
     show();
   };
   doc.querySelector(".nav-buttons").innerHTML = '<button class="nav-button">‹</button><button class="next nav-button">›</button><button class="close-button nav-button">×</button>';
-  if (tiles) doc.querySelector(".ObservationsGrid").innerHTML = IDS.map((id) => `<div class="ObservationsGridItem"><a class="media photo" target="_blank" href="/observations/${id}"></a><a href="/observations/${id}">name</a></div>`).join("");
+  // As iNaturalist's: a page of results replaces the grid, and its tiles' React handlers outlive them.
+  const results = (ids) => {
+    IDS = ids;
+    page.at = 0;
+    page.gone = null;
+    page.finished = false;
+    doc.querySelector(".ObservationsGrid").innerHTML = IDS.map((id) => `<div class="ObservationsGridItem"><a class="media photo" target="_blank" href="/observations/${id}"></a><a href="/observations/${id}">name</a></div>`).join("");
+    if (react) for (const a of doc.querySelectorAll("a.media")) {
+      const id = a.getAttribute("href").split("/").pop();
+      a.__reactEventHandlers$x1 = { onClick(e) { e.preventDefault(); page.at = IDS.indexOf(id); page.gone = page.at < 0 ? id : null; show(); } };
+    }
+    show();
+  };
+  if (tiles) results(FIRST);
   doc.addEventListener("click", (e) => {
     if (e.target.matches(".nav-button.next")) step(1);
     else if (e.target.matches(".nav-button:not(.close-button)")) step(-1);
     else if (e.target.matches("a.media")) {
       e.preventDefault();
+      page.gone = null;
       page.at = IDS.indexOf(e.target.getAttribute("href").split("/").pop());
       show();
     }
@@ -66,14 +86,14 @@ async function setup({ stored = {}, tiles = true, geocode } = {}) {
   const press = (key, opts = {}) => {
     for (const type of ["keydown", "keyup"]) (opts.target || doc.body).dispatchEvent(new w.KeyboardEvent(type, { key, shiftKey: !!opts.shiftKey, bubbles: true, cancelable: true }));
   };
-  const at = () => IDS[page.at];
+  const at = () => page.gone || IDS[page.at];
   const right = () => { press("ArrowRight"); return at(); };
   const answer = async (id, r) => { vision[id](r || { ok: true, data: ANSWER }); await sleep(10); };
   const v = async () => { press("v"); await sleep(350); }; // loads, runs, skips
   const card = () => { const c = doc.querySelector("fbv-card"); return c && cardRoot(c).textContent; };
   const note = () => { const b = doc.querySelector("fbv-bar"); return b ? b.shadowRoot.querySelector(".barnote").textContent : null; };
   const setting = (on) => { for (const f of listeners) f({ skipAhead: { newValue: on } }, "local"); };
-  return { w, doc, page, vision, press, at, right, answer, v, card, note, setting };
+  return { w, doc, page, vision, press, at, right, answer, v, card, note, setting, results };
 }
 
 test("v skips ahead; the answer comes back with the next →, then → goes on from there", async () => {
@@ -330,6 +350,77 @@ test("turned off while a run is going: → is iNaturalist's own, and the answer 
     await sleep(400);
     assert.equal(at(), "1");
     assert.match(card(), /Panaeolus/);
+  } finally {
+    w.close();
+  }
+});
+
+test("a run Vision turns away for now doesn't come back until it's answered", async () => {
+  const { w, at, right, answer, v, vision, note } = await setup();
+  try {
+    await v();
+    await sleep(2000); // the next observation's button is up
+    for (let n = 0; n < 6; n++) {
+      const was = vision["1"];
+      await answer("1", { ok: false, error: "too many photos", retryIn: 0.01, limited: true });
+      assert.match(note(), /1 running/);
+      while (vision["1"] === was) await sleep(20);
+    }
+    assert.equal(at(), "2");
+    assert.equal(right(), "3", "→ is still the usual next");
+    await answer("1");
+    assert.equal(right(), "1");
+  } finally {
+    w.close();
+  }
+});
+
+test("answers from an earlier page of results come back on a later one", async () => {
+  const { w, doc, page, press, at, right, answer, v, card, note, results } = await setup();
+  try {
+    await v(); // 1
+    await v(); // 2
+    await v(); // 3
+    results(["5", "6", "7"]);
+    await sleep(1300);
+    assert.equal(right(), "6", "nothing ready: the usual next");
+    for (let i = 0; i < 100 && note() === null; i++) await sleep(50); // its button is up
+    assert.match(note(), /3 running/);
+    await answer("2");
+    assert.equal(at(), "6", "an answer never moves the page");
+    assert.match(note(), /1 answer ready/);
+    page.draft = "half a comment";
+    assert.equal(right(), "2");
+    assert.equal(page.draft, "", "a draft doesn't follow to another observation");
+    assert.match(card(), /Observation 2\b/);
+    assert.match(card(), /Panaeolus/);
+    press("ArrowLeft");
+    doc.querySelector(".nav-button:not(.next)").click();
+    assert.equal(at(), "2", "nothing to go back to");
+    await answer("1");
+    assert.equal(right(), "1", "a second one straight after");
+    press("C", { shiftKey: true });
+    assert.equal(at(), "7", "Codex on it goes on from where you left off");
+    await answer("3");
+    assert.equal(right(), "3");
+    assert.equal(page.finished, false);
+    right(); // Codex is still running on 1: held once
+    right();
+    assert.equal(page.finished, true, "7 was the last of the page, and isn't repeated");
+  } finally {
+    w.close();
+  }
+});
+
+test("without iNaturalist's handlers, answers from an earlier page don't come back, and → is as usual", async () => {
+  const { w, at, right, answer, v, results } = await setup({ react: false });
+  try {
+    await v();
+    results(["5", "6", "7"]);
+    await answer("1");
+    assert.equal(at(), "5");
+    assert.equal(right(), "6");
+    assert.equal(right(), "7");
   } finally {
     w.close();
   }

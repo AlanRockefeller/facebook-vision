@@ -352,3 +352,62 @@ test("a Facebook post goes with today's date, whatever its own; an observation w
   await tick();
   assert.equal(vision[1].msg.date, "2026-07-04");
 });
+
+const until = async (ok) => {
+  for (let i = 0; i < 300 && !ok(); i++) await new Promise((r) => setTimeout(r, 10));
+  assert.ok(ok(), "timed out");
+};
+const LIMITED = { ok: false, error: "too many photos in the last minute", retryIn: 0.05 };
+
+test("Vision's per-minute limit: waits and sends again, others in line behind it, in order", async () => {
+  const { core, st, vision, post } = setup();
+  const b = post("fb:2"), c = post("fb:3");
+  core.act.clickTool(st, "vision");
+  await tick();
+  vision[0].resolve(LIMITED);
+  await tick();
+  await tick();
+  assert.equal(st.vision.status, "running", "no error shown");
+  assert.match(st.vision.waiting, /Trying again at/);
+  core.act.runVision(b);
+  core.act.runVision(c);
+  core.act.setPlace(st, { label: "Marin", lat: 38, lng: -122.6 });
+  await tick();
+  assert.equal(vision.length, 1, "nothing is sent during the wait");
+  assert.match(b.vision.waiting, /^In line/, "not called a limit");
+  await until(() => vision.length === 2);
+  assert.equal(vision[1].msg.postId, "fb:1");
+  assert.equal(vision[1].msg.place.label, "Marin", "sent with the place as it is now");
+  vision[1].resolve({ ok: true, data: ANSWER });
+  await until(() => vision.length === 3);
+  assert.equal(st.vision.status, "done");
+  assert.equal(vision[2].msg.postId, "fb:2");
+  vision[2].resolve({ ok: false, error: "broken" });
+  await until(() => vision.length === 4);
+  assert.equal(b.vision.status, "error", "a real error is shown, and the line moves on");
+  assert.equal(vision[3].msg.postId, "fb:3");
+  vision[3].resolve({ ok: true, data: ANSWER });
+  await until(() => c.vision.status === "done");
+  core.act.runVision(b);
+  await tick();
+  assert.equal(vision.length, 5, "with the line empty, sent at once");
+});
+
+test("Vision keeps turning a run away: it goes on waiting, and gives up after 15 minutes", async () => {
+  const { w, core, st, vision } = setup();
+  core.act.runVision(st);
+  for (let n = 1; n <= 4; n++) {
+    await until(() => vision.length === n);
+    vision[n - 1].resolve(Object.assign({ limited: n % 2 === 1 }, LIMITED));
+    await until(() => st.vision.waiting);
+    assert.match(st.vision.waiting, n % 2 ? /20 photos a minute.*Trying again at/ : /^Vision is busy/);
+  }
+  await until(() => vision.length === 5);
+  assert.equal(st.vision.status, "running");
+  assert.equal(st.vision.waiting, "");
+  const real = w.Date.now;
+  w.Date.now = () => real() + 16 * 60e3;
+  vision[4].resolve(LIMITED);
+  await until(() => st.vision.status === "error");
+  assert.match(st.vision.error, /too many photos/);
+});
