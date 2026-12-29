@@ -238,14 +238,21 @@ async function fitTaxon(names) {
     if (n.ids) return lists.push(n.ids);
     let t = await find(n.name, n.rank);
     const genus = (/^([A-Z][a-z-]+) /.exec(n.name) || [])[1];
-    if (!t && genus && (t = await find(genus, "genus"))) asGenus.push({ name: n.name, genus });
+    if (!t && genus) {
+      t = await find(genus, "genus");
+      if (t && t.rank !== "genus") t = null; // a section with that name, say
+      if (t) asGenus.push({ name: n.name, genus });
+    }
     if (t) lists.push(t.ancestor_ids);
     else missing.push(n.name);
   }));
   const id = FBVInat.commonTaxon(lists);
   if (!id) return { ok: true, taxon: null, missing, asGenus };
-  const t = await once(`id|${id}`, async () => (await taxaApi(`/${Number(id)}`, FIT_WAIT))[0]);
-  if (!t) throw new Error("iNaturalist didn't return that taxon.");
+  const t = await once(`id|${id}`, async () => {
+    const [found] = await taxaApi(`/${Number(id)}`, FIT_WAIT);
+    if (!found) throw new Error("iNaturalist didn't return that taxon.");
+    return found;
+  });
   return { ok: true, taxon: { id: t.id, name: t.name, rank: t.rank, level: t.rank_level, label: FBVInat.taxonLabel(t) }, missing, asGenus };
 }
 

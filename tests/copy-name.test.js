@@ -473,3 +473,43 @@ test("the card redrawn while you type a name to add: the text and the cursor sta
   assert.equal(root.querySelector(".fit input[type=text]"), null);
   assert.equal(root.activeElement, null, "Identify's keys work again");
 });
+
+test("names added: two of the same name and rank both count; one Vision listed is just ticked; no rows, still there", async () => {
+  const { w, root } = await openCard();
+  const base = w.browser.runtime.sendMessage;
+  const top = ANSWER.ranks.species[0].name;
+  let results, names, empty = false;
+  w.browser.runtime.sendMessage = async (m) => {
+    if (m.type === "suggestTaxa") return { ok: true, results };
+    if (m.type === "vision" && empty) return { ok: true, data: Object.assign({}, ANSWER, { answer: null, ranks: {} }) };
+    if (m.type !== "fitTaxon") return base(m);
+    names = JSON.parse(JSON.stringify(m.names));
+    return { ok: true, taxon: { id: 1, name: "Life", rank: "stateofmatter", level: 100, label: "Life" }, missing: [], asGenus: [] };
+  };
+  const add = async (n) => {
+    [...root.querySelectorAll(".fit button")].find((x) => /Add a name/.test(x.textContent)).click();
+    const input = root.querySelector(".fit input[type=text]");
+    input.value = "abc";
+    input.dispatchEvent(new w.Event("input"));
+    await sleep(350);
+    root.querySelectorAll(".fit .picks button")[n].click();
+    await sleep(20);
+  };
+  results = [{ name: "Twin", rank: "genus", common: "", ids: [1, 5] }, { name: "Twin", rank: "genus", common: "", ids: [1, 6] }, { name: top, rank: "species", common: "", ids: [1, 5, 7] }];
+  await add(0);
+  await add(1);
+  assert.deepEqual(names.map((n) => n.ids), [[1, 5], [1, 6]]);
+  root.querySelector(".fit input[type=checkbox]").click();
+  await sleep(20);
+  assert.deepEqual(names.map((n) => n.ids), [[1, 6]], "each has its own box");
+  await add(2);
+  assert.equal(names.length, 2);
+  assert.ok(root.querySelector("td.c input").checked, "Vision's own row");
+  assert.equal(root.querySelectorAll(".fit td.n").length, 2);
+  empty = true;
+  root.querySelector("h3 button").click(); // Run again
+  await sleep(100);
+  assert.equal(root.querySelectorAll(".fit td.n").length, 3, "Vision's, now gone from its answer, is listed too");
+  assert.match(root.querySelector(".fit").textContent, /Includes both:Life/);
+  assert.match(root.querySelector(".fit").textContent, /Add a name/);
+});

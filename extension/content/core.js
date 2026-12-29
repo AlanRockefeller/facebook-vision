@@ -521,9 +521,10 @@
 
     // ------------------------------------------------------------ the taxon that fits them all
 
-    // st.fit.picks: "rank|name" -> { name, rank, ids, typed, on }: the names ticked on
-    // the card, and those you added (typed), which stay listed when unticked.
-    const pickKey = (p) => `${p.rank}|${p.name}`;
+    // st.fit.picks: key -> { name, rank, ids, typed, on }: the names ticked on the
+    // card, and those you added (typed), which stay listed when unticked. ids: the
+    // ancestors' and its own, for one you added: two taxa can share name and rank.
+    const pickKey = (p) => (p.ids ? `id|${p.ids[p.ids.length - 1]}` : `${p.rank}|${p.name}`);
 
     function pickName(st, p, on) {
       const { picks } = st.fit;

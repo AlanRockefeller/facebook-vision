@@ -253,4 +253,12 @@ test("fitTaxon: names are looked up once each; one iNaturalist lacks counts as i
   assert.match((await fit(sp("Mycena alba"))).error, /too many requests/);
   down = false;
   assert.equal((await fit(sp("Mycena alba"))).ok, true, "a failure isn't kept");
+  // Only a section has the first word's name: that isn't its genus.
+  DB.push({ id: 11, name: "Calodontes", rank: "section", ancestor_ids: [1, 55922, 11] });
+  assert.deepEqual((await fit(sp("Calodontes alba"))).missing, ["Calodontes alba"]);
+  // An empty answer for the taxon isn't kept either.
+  const known = { name: "x", rank: "genus", ids: [1, 12] };
+  assert.match((await fit(known)).error, /didn't return/);
+  DB.push({ id: 12, name: "Xus", rank: "genus", ancestor_ids: [1, 12] });
+  assert.equal((await fit(known)).taxon.id, 12);
 });

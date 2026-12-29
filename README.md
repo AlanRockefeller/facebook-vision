@@ -22,7 +22,7 @@ It also works in **iNaturalist's Identify** (`inaturalist.org/observations/ident
 | --- | --- |
 | vision.mycomap.org (API v1, keeps nothing) | photos re-encoded to ≤1024 px without EXIF; the place if set; the date (today for Facebook, the observed date for iNaturalist) |
 | OpenAI, through your local `codex` | photos (≤1600 px), post text, group name, up to 10 visible comments, date, place name |
-| api.inaturalist.org | the id of the observation you open; a provisional name you click; the names you tick or type to find a taxon that includes them (public API, no cookies) |
+| api.inaturalist.org | the id of the observation you open; a name you click that is provisional or has a rank in it (`subsp.`); the names you tick or type to find a taxon that includes them (public API, no cookies) |
 | nominatim.openstreetmap.org | only place names you look up or highlight, or Codex's place guess when you click "Use for Vision" |
 
 **Codex runs locked down**, because the prompt carries text written by other people:

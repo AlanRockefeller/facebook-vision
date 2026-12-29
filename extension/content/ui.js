@@ -616,12 +616,10 @@
           h("td", { class: "muted r" }, r.refs != null ? `${r.refs} refs` : "")))),
       ] : null;
       sec.append(h("div", {}, table("Species", v.species, "species"), table("Genus", v.genus, "genus"), table("Family", v.family, "family")));
-      if (this.fitChecks.size) {
-        if (!this.fitBox || this.fitSt !== st) this.newFitBox();
-        sec.append(this.fitBox);
-        if (focused && this.fitBox.contains(focused)) focused.focus();
-        this.renderFit();
-      }
+      if (!this.fitBox || this.fitSt !== st) this.newFitBox();
+      sec.append(this.fitBox);
+      if (focused && this.fitBox.contains(focused)) focused.focus();
+      this.renderFit();
       if (v.hints.length) sec.append(h("ul", {}, v.hints.map((x) => h("li", { class: "muted" }, x))));
       const specs = v.specimens.filter((s) => s.photoUrl && s.recordUrl);
       if (specs.length) {
@@ -672,7 +670,7 @@
           const id = p.ids && p.ids[p.ids.length - 1]; // one you added: that very taxon
           return h("tr", {},
             h("td", { class: "n" }, this.copyBtn(p.name, id && { id, name: p.name }), taxonLink(p.name, id)),
-            h("td", { class: "c" }, this.fitCheck({ name: p.name, rank: p.rank })),
+            h("td", { class: "c" }, this.fitCheck({ name: p.name, rank: p.rank, ids: p.ids })),
             h("td", { class: "muted" }, p.rank));
         })));
       }
@@ -728,7 +726,9 @@
       };
       const pick = (t) => {
         close();
-        act.pickName(st, { name: t.name, rank: t.rank, ids: t.ids, typed: true }, true);
+        const row = { name: t.name, rank: t.rank };
+        // One Vision listed too: just tick it.
+        act.pickName(st, this.fitChecks.has(act.pickKey(row)) ? row : { ...row, ids: t.ids, typed: true }, true);
       };
       const look = async () => {
         const n = ++asked;
