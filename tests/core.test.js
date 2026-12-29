@@ -12,8 +12,13 @@ const SCRIPTS = ["lib/vision-view.js", "content/ui.js", "content/core.js"].map((
 const ANSWER = JSON.parse(fs.readFileSync(path.join(__dirname, "data/vision-answer.json"), "utf8"));
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
+// Closed at the end: a request left unanswered has a 3-minute timer that would keep the process going.
+const windows = [];
+test.after(() => { for (const w of windows) w.close(); });
+
 function setup(site, stored) {
   const w = new JSDOM("<!DOCTYPE html><body></body>", { url: "https://www.facebook.com/", runScripts: "outside-only" }).window;
+  windows.push(w);
   const vision = []; // { msg, resolve } per Vision request
   w.browser = {
     storage: {
