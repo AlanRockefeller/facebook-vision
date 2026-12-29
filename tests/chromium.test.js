@@ -184,3 +184,33 @@ test("Vision turned away: a short wait is passed on, a used-up allowance or a lo
   assert.equal((await ask(429, { code: "rate_limited", retry_after_seconds: 5000 })).retryIn, undefined);
   assert.equal((await ask(400, {})).retryIn, undefined);
 });
+
+test("a name is opened at its own iNaturalist page, else in the search, beside its tab", async () => {
+  const { listeners, ctx } = loadWorker();
+  const tabs = [];
+  const asked = [];
+  ctx.chrome.tabs = { create: async (t) => { tabs.push(JSON.parse(JSON.stringify(t))); } };
+  let answer;
+  ctx.fetch = async (url) => { asked.push(url); return answer(); };
+  const results = (...list) => () => ({ ok: true, json: async () => ({ results: list }) });
+  const search = (n) => "https://www.inaturalist.org/taxa/search?q=" + encodeURIComponent(n);
+  const open = async (name, how, opts = {}) => {
+    answer = how;
+    await new Promise((resolve) => listeners.message(Object.assign({ type: "openTaxon", name }, opts), { tab: { id: 7, windowId: 2, index: 3 } }, resolve));
+    return tabs.at(-1);
+  };
+  const P = "Hygrocybe sp. 'flavescens-PNW06'";
+  const taxon = { id: 1678606, name: P, matched_term: P };
+  assert.deepEqual(await open(P, results(taxon)), { url: "https://www.inaturalist.org/taxa/1678606", active: true, openerTabId: 7, windowId: 2, index: 4 });
+  assert.equal(asked[0], "https://api.inaturalist.org/v1/taxa?per_page=30&q=" + encodeURIComponent(P));
+  assert.equal((await open(P, results(taxon), { behind: true })).active, false);
+  // Others that merely contain the name don't count.
+  const ca = "Russula sp. 'CA01'";
+  assert.match((await open(ca, results({ id: 2, name: "Russula sp. 'brevipes-CA01'", matched_term: "Russula sp. 'brevipes-CA01'" }, { id: 1, name: ca, matched_term: ca }))).url, /\/1$/);
+  assert.match((await open("Tricholoma sp. 'moseri-CA01'", results({ id: 875184, name: "Tricholoma triste", matched_term: "Tricholoma sp. 'moseri-CA01'" }))).url, /\/875184$/, "since moved");
+  assert.match((await open("Amanita muscaria subsp. flavivolvata", results({ id: 335932, name: "Amanita muscaria flavivolvata" }))).url, /\/335932$/);
+  assert.match(asked.at(-1), /q=Amanita%20muscaria%20flavivolvata$/, "the API finds nothing with the rank in it");
+  for (const how of [results(), results({ id: 3, name: "Hygrocybe" }), results(taxon, { id: 4, name: P }), () => ({ ok: false, status: 429 }), () => { throw new Error("offline"); }]) {
+    assert.equal((await open(P, how)).url, search(P));
+  }
+});

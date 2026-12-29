@@ -203,6 +203,24 @@ async function inatObservation(id, fresh) {
   return { ok: true, info };
 }
 
+// Open a name's iNaturalist page in a new tab, or its search when it has none.
+const TAXON_WAIT = 4000; // ms
+
+async function openTaxon(name, behind, from) {
+  const q = FBVInat.plainName(name);
+  let url = "https://www.inaturalist.org/taxa/search?q=" + encodeURIComponent(q);
+  try {
+    const r = await fetch(`https://api.inaturalist.org/v1/taxa?per_page=30&q=${encodeURIComponent(q)}`, { credentials: "omit", headers: { Accept: "application/json" }, signal: AbortSignal.timeout(TAXON_WAIT) });
+    const taxon = r.ok && FBVInat.taxonMatch((await r.json()).results, name);
+    if (taxon) url = `https://www.inaturalist.org/taxa/${Number(taxon.id)}`;
+  } catch {
+    /* no answer: the search */
+  }
+  // Beside the tab it was clicked in, as a link would be.
+  await browser.tabs.create(Object.assign({ url, active: !behind }, from && { openerTabId: from.id, windowId: from.windowId, index: from.index + 1 }));
+  return { ok: true };
+}
+
 // ------------------------------------------------------------------ Codex (native helper)
 
 function helperError(e) {
@@ -295,12 +313,14 @@ async function askBarcodes(message) {
 
 // ------------------------------------------------------------------ messages
 
-function handleMessage(msg) {
+function handleMessage(msg, sender) {
   switch (msg && msg.type) {
     case "vision":
       return identifyVision(msg).catch((e) => ({ ok: false, error: e.message || String(e) }));
     case "inatObservation":
       return inatObservation(String(msg.id), !!msg.fresh).catch((e) => ({ ok: false, error: e.message || String(e) }));
+    case "openTaxon":
+      return openTaxon(String(msg.name || ""), !!msg.behind, sender && sender.tab);
     case "geocode":
       return geocode(msg.q).catch((e) => ({ ok: false, error: e.message || String(e) }));
     case "usage":
@@ -323,7 +343,7 @@ function handleMessage(msg) {
 // Reply through sendResponse: Firefox also takes a returned promise, but Chromium
 // doesn't everywhere, and sendResponse plus `return true` works in both.
 browser.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  const p = handleMessage(msg);
+  const p = handleMessage(msg, sender);
   if (p === undefined) return false;
   keepAlive(Promise.resolve(p)).then(sendResponse, (e) => sendResponse({ ok: false, error: (e && e.message) || String(e) }));
   return true;

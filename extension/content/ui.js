@@ -127,7 +127,8 @@
   }
 
   // iNaturalist's page for a name. Its /taxa/Genus_species address cuts a name at
-  // the first "." and takes nothing odd, so "sp. 'CA01'" and the like go to its search.
+  // the first "." and takes nothing odd, so "sp. 'CA01'" and the like get its search;
+  // a click on one looks up its own page first (see taxonLink).
   function taxonUrl(name) {
     const n = String(name).trim().replace(/\s+/g, " ");
     return "https://www.inaturalist.org/taxa/" +
@@ -140,6 +141,17 @@
     a.title = "Open on iNaturalist";
     // A click leaves the focus where it is: with it in the card, Identify's keys would stop working.
     a.addEventListener("mousedown", (e) => { if (e.button === 0) e.preventDefault(); });
+    if (!a.href.includes("/taxa/search?")) return a;
+    // The background page finds the taxon and opens the tab: this long after the
+    // click, one opened from here could be blocked as a popup.
+    const open = (e) => {
+      if (e.button > 1 || e.shiftKey || e.altKey) return; // the browser's own: the search
+      e.preventDefault();
+      browser.runtime.sendMessage({ type: "openTaxon", name, behind: e.button === 1 || e.ctrlKey || e.metaKey })
+        .catch(() => window.open(a.href, "_blank", "noopener,noreferrer"));
+    };
+    a.addEventListener("click", open);
+    a.addEventListener("auxclick", open);
     return a;
   }
 

@@ -246,7 +246,7 @@ test("moved to another observation since: the name doesn't go in its form", asyn
   assert.equal(box.value, "");
 });
 
-test("a name opens its iNaturalist page in a new tab; one its address can't carry goes to the search", async () => {
+test("a name opens its iNaturalist page in a new tab; one its address can't carry is looked up, with the search as its link", async () => {
   const row = (name) => ({ name, confidence: 0.4 });
   const answer = Object.assign({}, ANSWER, { ranks: { species: [row("Tricholoma argyraceum"), row("Tricholoma sp. 'moseri-CA01'"), row("Tricholoma stanford-gray")], genus: [row("Tricholoma")] } });
   const { root, w } = await openCard({ answer });
@@ -262,6 +262,23 @@ test("a name opens its iNaturalist page in a new tab; one its address can't carr
   const down = new w.MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true });
   links[0].dispatchEvent(down);
   assert.ok(down.defaultPrevented, "focus stays with Identify");
+
+  // A click on the second is looked up first; the others are plain links.
+  const sent = [];
+  w.browser.runtime.sendMessage = async (m) => { sent.push(JSON.parse(JSON.stringify(m))); return { ok: true }; };
+  const click = (a, type, opts) => {
+    const e = new w.MouseEvent(type, Object.assign({ bubbles: true, cancelable: true }, opts));
+    a.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  assert.equal(click(links[1], "click"), true);
+  assert.equal(click(links[1], "auxclick", { button: 1 }), true);
+  assert.equal(click(links[1], "click", { ctrlKey: true }), true);
+  assert.equal(click(links[1], "auxclick", { button: 2 }), false, "the right-click menu is left alone");
+  assert.equal(click(links[1], "click", { shiftKey: true }), false);
+  assert.equal(click(links[0], "click"), false);
+  const name = "Tricholoma sp. 'moseri-CA01'";
+  assert.deepEqual(sent, [false, true, true].map((behind) => ({ type: "openTaxon", name, behind })));
 });
 
 test("ranks below species are left out of the ID form, as iNaturalist writes names", async () => {

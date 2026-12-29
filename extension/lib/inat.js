@@ -112,6 +112,18 @@
       .replace(/^([A-Z][a-z-]+ (?:× ?|x )?[a-z][a-z-]+)(?: (?:subspecies|subsp|ssp|variety|varietas|var|subvar|forma|form|fo|f|subf)\.? ([a-z][a-z-]+))+(?= |$)/, "$1 $2");
   }
 
+  // Of the API's /taxa results, the one with exactly this name, else the one that had
+  // it before (a provisional name since described). Null when there's none, or several.
+  function taxonMatch(results, name) {
+    const norm = (n) => plainName(String(n || "").replace(/[‘’]/g, "'")).toLowerCase();
+    const want = norm(name);
+    for (const key of ["name", "matched_term"]) {
+      const found = (results || []).filter((t) => norm(t[key]) === want);
+      if (found.length) return found.length === 1 ? found[0] : null;
+    }
+    return null;
+  }
+
   // Put a name in the open ID form's species box, as typing it would: iNaturalist
   // lists its matches and you pick one. False when no ID form is open.
   function fillTaxonName(scope, name) {
@@ -383,7 +395,7 @@
 
   const api = {
     idFromHref, currentObservation, gridTiles, navButtons, photoUrl, observationInfo, placeOf,
-    currentUser, proposedTaxon, plainName, fillTaxonName, taxonChoice, openIdForm, idFormShown, commentBox, editBoxes, boxFocus, activeBox, openCommentBox, writingComment, lastTaxonOf, mentionTargets, addMentions,
+    currentUser, proposedTaxon, plainName, taxonMatch, fillTaxonName, taxonChoice, openIdForm, idFormShown, commentBox, editBoxes, boxFocus, activeBox, openCommentBox, writingComment, lastTaxonOf, mentionTargets, addMentions,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.FBVInat = api;
