@@ -65,12 +65,13 @@ The read-only sandbox alone isn't enough: it still lets commands read any file o
   - Close a card with × and it stays closed on that observation until you press its button again.
 - **Skipping ahead (Identify):** starting Vision or Codex with its key or button moves on to the next observation while it runs.
   - Once there's an answer (or an error), the next → or › opens that observation with its card. The → after that goes on from where you left off. Several answers come in the order they finished. Nothing moves until you press.
+  - **Going back:** ← (or ‹) goes back through the observations in the order you saw them, whether or not you ran anything on them, including answers that came back and ones from earlier pages of results. → then comes forward the same way, and from the last one goes on as above, answers included. Each observation is in there once, where you last came to it. Before the first one, ← goes to the one before it on the page. It reaches back 200 observations, until the tab is reloaded.
   - The text beside the button says how many are running or ready.
   - On the last observation of the page, → first says it's waiting for the runs still going; → again moves on.
   - An answer that comes after you've moved to another page of results opens there the same way: → shows the earlier observation, and the → after that goes on from where you were. That works until the tab is reloaded.
   - For both tools on one observation, press the second key when the first answer comes back. **Run** on the card doesn't skip.
   - It works by clicking the observation's tile in the grid behind the open one, or, on a later page, by calling the click handler that tile had. If iNaturalist changes that grid, → works as usual; if only the handler can't be found, answers come back just on their own page.
-  - Turn it off in the settings.
+  - Turn it off in the settings. ← and → are then iNaturalist's own.
 - **Keys** (when an observation is open):
   - `v` opens Vision. Identify never sees it, so its "Leaves" annotation keys (`v n`, `v b`, `v g`, `v c`) don't work while the extension is on.
     - With Vision's answer on the card, `v` again puts its top species in the ID form, opening the form if needed (on an observation's own page, only if its ID tab is open). It's picked from iNaturalist's list for you (see below); Save yourself. With the card closed, `v` brings it back first; with a place highlighted, `v` looks that up instead.

@@ -104,6 +104,11 @@
   let readyCount = 0; // orders answers by when they came
   let detour = null; // { id, resume, last, seen }: an answer opened out of order; resume: the id to go on with (null: page done); seen: the answers opened since leaving off
   let held = null; // the last observation, where → has already said it's waiting
+  // The observations you've seen, each once, in the order you last came to them. ←
+  // and → go back and forth along it; from its end → goes on (see nextStep).
+  let trail = []; // obs ids
+  let pos = -1; // the one you're on
+  const TRAIL_MAX = 200;
   const kept = new Set(); // obs ids inat-page.js can open without their tile
   let ourClick = false; // a ‹, › or tile we press ourselves
   let runningWanted = false;
@@ -116,6 +121,9 @@
       // Off: → is iNaturalist's own at once. Runs still going finish on their observations.
       queue.clear();
       detour = held = null;
+      trail = [];
+      pos = -1;
+      dropUnused();
       if (shown) shown.bar.update();
     }
   });
@@ -143,6 +151,63 @@
 
   const ask = (target, type, id) => !target.dispatchEvent(new CustomEvent(type, { detail: id, bubbles: true, cancelable: true }));
 
+  // Keep what a click on the observation's tile does, for when the tile is gone.
+  function keep(id) {
+    const tile = Inat.gridTiles(document).find((t) => t.id === id);
+    if (tile && ask(tile.link, "fbv-keep", id)) kept.add(id);
+  }
+
+  // Let go of the ones neither the trail nor a run needs any more.
+  function dropUnused() {
+    const seen = new Set(trail);
+    for (const id of kept) {
+      if (seen.has(id) || queue.has(id)) continue;
+      kept.delete(id);
+      ask(document, "fbv-drop", id);
+    }
+  }
+
+  const canOpen = (id) => kept.has(id) || Inat.gridTiles(document).some((t) => t.id === id);
+
+  // You're on this observation. Reached along the trail it's already the current
+  // one; any other way, it goes to the trail's end.
+  function visit(id) {
+    if (!skipAhead || trail[pos] === id) return;
+    trail = trail.filter((t) => t !== id);
+    trail.push(id);
+    if (trail.length > TRAIL_MAX) trail.shift();
+    pos = trail.length - 1;
+    keep(id);
+    dropUnused();
+  }
+
+  // One step back (-1) or forth (1) along the trail, past any that can't be opened.
+  // False when it ends here.
+  function flip(d, cur) {
+    visit(cur.id);
+    for (;;) {
+      let id = trail[pos + d];
+      if (!id && d < 0) {
+        // Before the first one: the one before it on the page.
+        const order = Inat.gridTiles(document).map((t) => t.id);
+        id = order[order.indexOf(cur.id) - 1];
+        if (id) {
+          trail = [id, ...trail.filter((t) => t !== id)].slice(0, TRAIL_MAX);
+          keep(id);
+          dropUnused();
+        }
+      }
+      if (!id) return false;
+      pos = trail.indexOf(id);
+      if (canOpen(id) && openObservation(id, cur)) {
+        moved();
+        return true;
+      }
+      trail = trail.filter((t) => t !== id);
+      pos = trail.indexOf(cur.id);
+    }
+  }
+
   // What's queued that we can open: answers ready elsewhere (oldest first), and runs still going.
   function queued(curId, order) {
     const here = [...queue].filter(([id]) => order.includes(id) || kept.has(id));
@@ -157,7 +222,7 @@
     const id = st.info.obsId;
     const { ready, waiting } = queued(id, Inat.gridTiles(document).map((t) => t.id));
     const answers = (n) => `${n} answer${n === 1 ? "" : "s"}`;
-    if (ready.length) return `${answers(ready.length)} ready: press →`;
+    if (ready.length) return `${answers(ready.length)} ready${pos < trail.length - 1 ? ", once → is back where you left off" : ": press →"}`;
     if (!waiting) return "";
     return held === id ? `Waiting for ${answers(waiting)}. → again moves on.` : `${waiting} running`;
   }
@@ -185,17 +250,33 @@
     return null;
   }
 
-  function clickNext(modal) {
-    const { next } = Inat.navButtons(modal);
-    if (!next) return;
+  // Not button.click(): inside a click() on the same button that does nothing.
+  const press = (button) => button.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+
+  function clickNav(button) {
+    if (!button) return;
     ourClick = true;
     try {
-      next.click();
+      press(button);
     } finally {
       ourClick = false;
     }
   }
 
+  const clickNext = (modal) => clickNav(Inat.navButtons(modal).next);
+
+  // By ‹ or › when it's next to the one shown, else by its tile. False if it can't be opened.
+  function openObservation(id, cur) {
+    const order = Inat.gridTiles(document).map((t) => t.id);
+    const at = order.indexOf(cur.id);
+    const { prev, next } = Inat.navButtons(cur.modal);
+    const button = at < 0 ? null : order[at + 1] === id ? next : order[at - 1] === id ? prev : null;
+    if (!button) return openTile(id, cur.modal);
+    clickNav(button);
+    return true;
+  }
+
+  // False when it can't be opened.
   function openTile(id, modal) {
     const tile = Inat.gridTiles(document).find((t) => t.id === id);
     const { prev } = Inat.navButtons(modal);
@@ -204,16 +285,10 @@
         // Can't be opened after all: forget it, so → works as usual.
         kept.delete(id);
         queue.delete(id);
-        detour = null;
-        return;
+        return false;
       }
-      ourClick = true;
-      try {
-        if (prev) prev.click(); // empties the comment box, see below; from here it leads nowhere
-      } finally {
-        ourClick = false;
-      }
-      return;
+      clickNav(prev); // empties the comment box, see below; from here it leads nowhere
+      return true;
     }
     // Unlike the arrows, a tile leaves a half-typed comment in the box, where it
     // would sit on the wrong observation. ‹ empties it, and never ends the page.
@@ -221,13 +296,14 @@
     const noTab = (e) => e.preventDefault();
     ourClick = true;
     try {
-      if (prev) prev.click();
+      if (prev) press(prev);
       window.addEventListener("click", noTab, { once: true });
       tile.link.click();
     } finally {
       window.removeEventListener("click", noTab);
       ourClick = false;
     }
+    return true;
   }
 
   function take(step, cur) {
@@ -242,8 +318,7 @@
       const now = Inat.currentObservation(document, location);
       if (now && now.modal) clickNext(now.modal); // iNaturalist's "finished" box
     } else {
-      detour = step.detour;
-      openTile(step.go, cur.modal);
+      detour = openTile(step.go, cur.modal) ? step.detour : null;
     }
     moved();
   }
@@ -259,7 +334,7 @@
   function canSkip(cur) {
     if (!cur || !cur.modal) return false;
     const { prev, next } = Inat.navButtons(cur.modal);
-    return !!(prev && next) && (kept.has(cur.id) || Inat.gridTiles(document).some((t) => t.id === cur.id));
+    return !!(prev && next) && canOpen(cur.id);
   }
 
   // The button and the keys. (Run on the card stays on the observation.)
@@ -280,10 +355,12 @@
       queueChanged(st);
     });
     if (here) {
-      const tile = Inat.gridTiles(document).find((t) => t.id === id);
-      if (tile && ask(tile.link, "fbv-keep", id)) kept.add(id);
-      const step = nextStep(cur);
-      if (!step) {
+      visit(id);
+      keep(id);
+      const step = pos < trail.length - 1 ? null : nextStep(cur);
+      if (!step && flip(1, cur)) {
+        // you had gone back: on to the one after it
+      } else if (!step) {
         clickNext(cur.modal);
         moved();
       } else if (!step.hold) {
@@ -293,34 +370,33 @@
     return started;
   };
 
-  // → (Identify acts on its keyup) and the › button.
-  function onNext(e) {
+  // ← → (Identify acts on their keyup) and the ‹ › buttons.
+  function onMove(e, d) {
     const cur = Inat.currentObservation(document, location);
-    if (!cur || !cur.modal || !queue.size && !(detour && detour.id === cur.id)) return;
-    const step = nextStep(cur);
-    if (!step) return;
+    if (!skipAhead || !cur || !cur.modal) return;
+    if (!flip(d, cur)) {
+      const step = d > 0 && (queue.size || (detour && detour.id === cur.id)) ? nextStep(cur) : null;
+      if (!step) return;
+      take(step, cur);
+    }
     e.stopPropagation();
     e.preventDefault();
-    take(step, cur);
   }
-  // Going back, or opening a tile (the way back in after closing), ends a detour:
-  // from there → is as usual, even on the answer itself. On an answer from an earlier
-  // page, going back leads nowhere, so the detour stands.
-  const goingBack = () => {
-    const cur = Inat.currentObservation(document, location);
-    if (!cur || Inat.gridTiles(document).some((t) => t.id === cur.id)) detour = null;
-  };
+
+  // Opening a tile (the way back in after closing) ends a detour: from there → is as
+  // usual, even on the answer itself. Going back doesn't: → returns to it.
   window.addEventListener("keyup", (e) => {
-    if (e.key === "ArrowLeft" && !typing(e)) goingBack();
-    if (e.key !== "ArrowRight" || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || typing(e)) return;
-    onNext(e);
+    if ((e.key !== "ArrowRight" && e.key !== "ArrowLeft") || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || typing(e)) return;
+    onMove(e, e.key === "ArrowRight" ? 1 : -1);
   }, true);
   window.addEventListener("click", (e) => {
     if (ourClick || !e.target.closest) return;
     const nav = e.target.closest(".ObservationModal .nav-buttons .nav-button");
-    if (nav && nav.classList.contains("next")) onNext(e);
-    else if (nav) goingBack();
-    else if (e.target.closest(".ObservationsGrid")) detour = null;
+    const cur = Inat.currentObservation(document, location);
+    if (cur && cur.modal) visit(cur.id); // before the click leaves it
+    if (nav) {
+      if (!nav.classList.contains("close-button")) onMove(e, nav.classList.contains("next") ? 1 : -1);
+    } else if (e.target.closest(".ObservationsGrid")) detour = null;
   }, true);
 
   function load(id) {
@@ -374,6 +450,7 @@
     }
     if (held !== current.id) held = null;
     seeAnswer();
+    if (current.modal) visit(current.id);
     const st = posts.get(`inat:${current.id}`);
     if (wanted && wanted.id !== current.id) wanted = null; // moved on before it loaded
     if (!st) {
