@@ -37,9 +37,10 @@
   // A name's copy icon: put it in the ID form, which Identify opens first if need be.
   // On an observation's own page the form is filled only if its tab is open.
   // While you're writing a comment the name is for that, so the form is left alone;
-  // force (the v key, which copies nothing) fills it anyway.
+  // force (the v key, which copies nothing) fills it anyway. taxonId: the taxon to
+  // pick, when it's known and not just its name.
   let fillPress = 0; // only the latest press may write
-  async function fillName(st, name, force) {
+  async function fillName(st, name, force, taxonId) {
     const press = ++fillPress;
     const shownNow = () => {
       const cur = Inat.currentObservation(document, location);
@@ -66,7 +67,7 @@
     for (let i = 0; i < 100; i++) {
       // You typed, left the box, moved on or pressed another name: it's yours.
       if (press !== fillPress || !shownNow() || document.activeElement !== box || box.value !== typed) return;
-      const choice = Inat.taxonChoice(document, name);
+      const choice = Inat.taxonChoice(document, name, taxonId);
       if (choice) return choice.click();
       await new Promise((r) => setTimeout(r, 50));
     }
@@ -84,7 +85,7 @@
     cardParent: () => (current && current.modal) || document.body,
     reload,
     tag,
-    fillName: (st, name) => fillName(st, name),
+    fillName: (st, name, id) => fillName(st, name, false, id),
     changed: (st) => queueChanged(st),
     barNote: (st) => queueNote(st),
   });

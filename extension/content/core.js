@@ -8,7 +8,8 @@
   // site.cardParent(): where to mount the card (optional; default document.body).
   // site.changed(st): something about the post was redrawn (optional).
   // site.barNote(st): a short text beside the post's button (optional).
-  // site.fillName(st, name): a name was copied; put it where one is being typed (optional).
+  // site.fillName(st, name, id): a name was copied; put it where one is being typed
+  // (optional). id: its iNaturalist taxon, when known.
   // site.tag(st): the card's T (optional; iNaturalist): a short note on what it did.
   function makeCore(site) {
     site = site || {};
@@ -45,6 +46,7 @@
         st = {
           id: info.postId, unit, info, bars: new Set(),
           vision: idle(), codex: idle(), dna: idle(),
+          fit: { picks: new Map(), status: "idle" }, // see runFit
           place: info.place || null, placeCleared: false,
           date: info.site === "inat" ? info.date || null : today(),
         };
@@ -101,6 +103,7 @@
       if (card && card.isShowing(st)) {
         if (!part || part === "meta") card.renderMeta();
         if (!part || part === "vision") card.renderVision();
+        if (part === "fit") card.renderFit(); // renderVision does it too
         if (!part || part === "codex") card.renderCodex();
         if (!part || part === "dna") card.renderDna();
       }
@@ -505,8 +508,9 @@
     }
 
     // The icon beside a name. Resolves to whether it reached the clipboard.
-    async function copyName(st, name) {
-      if (site.fillName) site.fillName(st, name);
+    // taxon: { id, name } when it's known; its name is what the form gets.
+    async function copyName(st, name, taxon) {
+      if (site.fillName) site.fillName(st, taxon ? taxon.name : name, taxon && taxon.id);
       try {
         await navigator.clipboard.writeText(name);
         return true;
@@ -514,6 +518,35 @@
         return false;
       }
     }
+
+    // ------------------------------------------------------------ the taxon that fits them all
+
+    // st.fit.picks: key -> { name, rank, ids, typed, on }: the names ticked on the
+    // card, and those you added (typed), which stay listed when unticked. ids: the
+    // ancestors' and its own, for one you added: two taxa can share name and rank.
+    // rowIds: the same, for one you added that is ticked on Vision's own row.
+    const pickKey = (p) => (p.ids ? `id|${p.ids[p.ids.length - 1]}` : `${p.rank}|${p.name}`);
+
+    function pickName(st, p, on) {
+      const { picks } = st.fit;
+      const old = picks.get(pickKey(p));
+      if (on || (old && old.typed)) picks.set(pickKey(p), Object.assign({}, old, p, { on }));
+      else picks.delete(pickKey(p));
+      return runFit(st);
+    }
+
+    async function runFit(st) {
+      const names = [...st.fit.picks.values()].filter((p) => p.on).map(({ name, rank, ids, rowIds }) => ({ name, rank, ids: ids || rowIds }));
+      const fit = (st.fit = { picks: st.fit.picks, status: names.length ? "running" : "idle", count: names.length });
+      refresh(st, "fit");
+      if (!names.length) return;
+      const r = await ask({ type: "fitTaxon", names });
+      if (st.fit !== fit) return; // another box since
+      Object.assign(fit, r.ok ? { status: "done", data: r } : { status: "error", error: r.error });
+      refresh(st, "fit");
+    }
+
+    const suggestTaxa = (q) => ask({ type: "suggestTaxa", q });
 
     // ------------------------------------------------------------ highlighted place
 
@@ -622,7 +655,7 @@
 
     const act = {
       clickTool, runVision, runCodex, runDna, updateDna, hasDna, cancelCodex, setPlace, clearPlace, cancelLookup, forgetGroupPlace,
-      editPhotos, useCodexPlace, geocode, copy, copyName, highlightedText, selectionIn,
+      editPhotos, useCodexPlace, geocode, copy, copyName, pickKey, pickName, runFit, suggestTaxa, highlightedText, selectionIn,
       savedPlaces: () => prefs.savedPlaces,
       openOptions: () => browser.runtime.sendMessage({ type: "openOptions" }),
       // The card's × was pressed on this post: on iNaturalist it then stays closed

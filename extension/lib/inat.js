@@ -113,15 +113,34 @@
   }
 
   // Of the API's /taxa results, the one with exactly this name, else the one that had
-  // it before (a provisional name since described). Null when there's none, or several.
-  function taxonMatch(results, name) {
+  // it before (a provisional name since described). Null when there's none, or several;
+  // a rank, if known, tells the genus Mycena from the section Mycena.
+  function taxonMatch(results, name, rank) {
     const norm = (n) => plainName(String(n || "").replace(/[‘’]/g, "'")).toLowerCase();
     const want = norm(name);
     for (const key of ["name", "matched_term"]) {
-      const found = (results || []).filter((t) => norm(t[key]) === want);
+      let found = (results || []).filter((t) => norm(t[key]) === want);
+      if (found.length > 1 && rank) found = found.filter((t) => t.rank === rank);
       if (found.length) return found.length === 1 ? found[0] : null;
     }
     return null;
+  }
+
+  // The finest taxon that holds them all: the last id the lists share from the top.
+  // Each list is a taxon's ancestor ids from the top down, its own last. Null for none.
+  function commonTaxon(lists) {
+    let last = null;
+    for (let i = 0; lists.length && lists.every((l) => l[i] != null && l[i] === lists[0][i]); i++) last = lists[0][i];
+    return last;
+  }
+
+  // A taxon as you'd write it: "Mycena (section Calodontes)", "Amanita muscaria (complex)".
+  // ancestors: the API's, for the genus.
+  function taxonLabel(t) {
+    if (t.rank === "complex") return `${t.name} (complex)`;
+    if (!/^(subgenus|section|subsection)$/.test(t.rank)) return t.name;
+    const genus = (t.ancestors || []).find((a) => a.rank === "genus");
+    return genus ? `${genus.name} (${t.rank} ${t.name})` : `${t.rank} ${t.name}`;
   }
 
   // Put a name in the open ID form's species box, as typing it would: iNaturalist
@@ -147,11 +166,16 @@
 
   // iNaturalist's list of matches, once it's up: the entry for exactly this name, to
   // click. Null when there's none (a synonym, a provisional name), when two taxa
-  // share the name, or when you've already moved to an entry yourself.
+  // share the name, or when you've already moved to an entry yourself. With a taxon's
+  // id, the entry for that taxon.
   const GROUPS = /^(complex|subgenus|section|subsection)$/i; // can share a species' or genus's name
-  function taxonChoice(doc, name) {
+  function taxonChoice(doc, name, id) {
     const menu = [...doc.querySelectorAll("ul.ac-menu")].find((m) => m.style.display !== "none" && m.querySelector("li.ac-result"));
     if (!menu || menu.querySelector("li.active")) return null;
+    if (id) {
+      const ac = menu.querySelector(`li.ac-result .ac[data-taxon-id="${Number(id)}"]`);
+      return ac && ac.querySelector(".ac-label");
+    }
     const want = plainName(name);
     const found = [...menu.querySelectorAll("li.ac-result .ac[data-taxon-id]")].filter((ac) => {
       // The name is in the title or, under a common name, in the subtitle. Above
@@ -395,7 +419,7 @@
 
   const api = {
     idFromHref, currentObservation, gridTiles, navButtons, photoUrl, observationInfo, placeOf,
-    currentUser, proposedTaxon, plainName, taxonMatch, fillTaxonName, taxonChoice, openIdForm, idFormShown, commentBox, editBoxes, boxFocus, activeBox, openCommentBox, writingComment, lastTaxonOf, mentionTargets, addMentions,
+    currentUser, proposedTaxon, plainName, taxonMatch, commonTaxon, taxonLabel, fillTaxonName, taxonChoice, openIdForm, idFormShown, commentBox, editBoxes, boxFocus, activeBox, openCommentBox, writingComment, lastTaxonOf, mentionTargets, addMentions,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.FBVInat = api;

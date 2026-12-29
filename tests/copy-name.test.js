@@ -390,3 +390,127 @@ test("the name is picked from iNaturalist's list once it's up, unless you've typ
     assert.deepEqual(picked, typed ? [] : ["2"]);
   }
 });
+
+test("ticked names give the taxon that holds them, which goes in the ID form by its id", async () => {
+  const { w, doc, root, copied, box } = await openCard();
+  const base = w.browser.runtime.sendMessage;
+  const asked = [];
+  let hold = null;
+  w.browser.runtime.sendMessage = async (m) => {
+    if (m.type === "suggestTaxa") return { ok: true, results: [{ name: "Mycena", rank: "section", common: "", ids: [1, 5, 3] }, { name: "Mycena", rank: "genus", common: "Bonnets", ids: [1, 5] }] };
+    if (m.type !== "fitTaxon") return base(m);
+    asked.push(JSON.parse(JSON.stringify(m.names)));
+    if (hold) await hold;
+    return { ok: true, taxon: { id: 3, name: "Mycena", rank: "section", level: 13, label: `Mycena (section Mycena)` }, missing: [], asGenus: [{ name: "Mycena sp. 'XX99'", genus: "Mycena" }] };
+  };
+  const rows = [...root.querySelectorAll("td.n")];
+  const boxes = rows.map((td) => td.nextSibling.querySelector("input[type=checkbox]"));
+  assert.ok(boxes.every(Boolean), "right of every name");
+  const fit = () => root.querySelector(".fit").textContent;
+  assert.match(fit(), /Not sure\?/);
+  boxes[0].click();
+  boxes[1].click();
+  await sleep(20);
+  const [a, b] = ANSWER.ranks.species.map((r) => r.name);
+  assert.deepEqual(asked.at(-1), [{ name: a, rank: "species" }, { name: b, rank: "species" }]);
+  assert.match(fit(), /Includes both:Mycena \(section Mycena\)/);
+  assert.match(fit(), /doesn't have Mycena sp\. 'XX99', so it counts as Mycena/);
+  assert.equal(root.querySelector(".fit a.tx").href, "https://www.inaturalist.org/taxa/3");
+
+  // Add one: typed, then Enter before the matches are in.
+  [...root.querySelectorAll(".fit button")].find((x) => /Add a name/.test(x.textContent)).click();
+  const input = root.querySelector(".fit input[type=text]");
+  input.value = "Mycena";
+  input.dispatchEvent(new w.Event("input"));
+  input.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Enter", cancelable: true }));
+  await sleep(400);
+  assert.deepEqual(asked.at(-1)[2], { name: "Mycena", rank: "section", ids: [1, 5, 3] });
+  assert.match(fit(), /AlsoMycenasection/);
+  assert.match(fit(), /Includes all 3/);
+  assert.equal(root.querySelector(".fit td.n a.tx").href, "https://www.inaturalist.org/taxa/3", "the section, not the genus of that name");
+  assert.equal(root.querySelector(".fit input[type=text]"), null, "closed again");
+  const added = root.querySelector(".fit input[type=checkbox]");
+  assert.ok(added.checked);
+  added.click();
+  await sleep(20);
+  assert.equal(asked.at(-1).length, 2);
+  assert.match(fit(), /AlsoMycenasection/, "one you added stays listed");
+
+  // Its icon: the label is copied, the plain name typed, and the taxon itself picked.
+  const { picked } = list(doc, [["Mycena", "Genus"], ["x", ""], ["Mycena", "Section"]]);
+  root.querySelector(".fit .answer .cp").click();
+  await sleep(700);
+  assert.deepEqual(copied, ["Mycena (section Mycena)"]);
+  assert.equal(box.value, "Mycena");
+  assert.deepEqual(picked, ["3"]);
+  root.querySelector(".fit td.n .cp").click();
+  await sleep(700);
+  assert.deepEqual(picked, ["3", "3"], "the one you added, by its id too");
+
+  // A slow answer to boxes since changed isn't shown.
+  let go;
+  hold = new Promise((r) => (go = r));
+  boxes[2].click();
+  for (const x of [boxes[0], boxes[1], boxes[2]]) x.click();
+  go();
+  await sleep(20);
+  assert.match(fit(), /Not sure\?/);
+  assert.ok(boxes.every((x) => !x.checked));
+});
+
+test("the card redrawn while you type a name to add: the text and the cursor stay", async () => {
+  const { w, doc, root } = await openCard();
+  [...root.querySelectorAll(".fit button")].find((x) => /Add a name/.test(x.textContent)).click();
+  const input = root.querySelector(".fit input[type=text]");
+  input.value = "Myc";
+  assert.equal(root.activeElement, input);
+  root.querySelector("h3 button").click(); // Run again
+  await sleep(100);
+  assert.equal(root.querySelector(".fit input[type=text]"), input);
+  assert.equal(input.value, "Myc");
+  assert.equal(root.activeElement, input);
+  input.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+  assert.equal(root.querySelector(".fit input[type=text]"), null);
+  assert.equal(root.activeElement, null, "Identify's keys work again");
+});
+
+test("names added: two of the same name and rank both count; one Vision listed is just ticked; no rows, still there", async () => {
+  const { w, root } = await openCard();
+  const base = w.browser.runtime.sendMessage;
+  const top = ANSWER.ranks.species[0].name;
+  let results, names, empty = false;
+  w.browser.runtime.sendMessage = async (m) => {
+    if (m.type === "suggestTaxa") return { ok: true, results };
+    if (m.type === "vision" && empty) return { ok: true, data: Object.assign({}, ANSWER, { answer: null, ranks: {} }) };
+    if (m.type !== "fitTaxon") return base(m);
+    names = JSON.parse(JSON.stringify(m.names));
+    return { ok: true, taxon: { id: 1, name: "Life", rank: "stateofmatter", level: 100, label: "Life" }, missing: [], asGenus: [] };
+  };
+  const add = async (n) => {
+    [...root.querySelectorAll(".fit button")].find((x) => /Add a name/.test(x.textContent)).click();
+    const input = root.querySelector(".fit input[type=text]");
+    input.value = "abc";
+    input.dispatchEvent(new w.Event("input"));
+    await sleep(350);
+    root.querySelectorAll(".fit .picks button")[n].click();
+    await sleep(20);
+  };
+  results = [{ name: "Twin", rank: "genus", common: "", ids: [1, 5] }, { name: "Twin", rank: "genus", common: "", ids: [1, 6] }, { name: top, rank: "species", common: "", ids: [1, 5, 7] }];
+  await add(0);
+  await add(1);
+  assert.deepEqual(names.map((n) => n.ids), [[1, 5], [1, 6]]);
+  root.querySelector(".fit input[type=checkbox]").click();
+  await sleep(20);
+  assert.deepEqual(names.map((n) => n.ids), [[1, 6]], "each has its own box");
+  await add(2);
+  assert.equal(names.length, 2);
+  assert.deepEqual(names[1].ids, [1, 5, 7], "still the very taxon you picked");
+  assert.ok(root.querySelector("td.c input").checked, "Vision's own row");
+  assert.equal(root.querySelectorAll(".fit td.n").length, 2);
+  empty = true;
+  root.querySelector("h3 button").click(); // Run again
+  await sleep(100);
+  assert.equal(root.querySelectorAll(".fit td.n").length, 3, "Vision's, now gone from its answer, is listed too");
+  assert.match(root.querySelector(".fit").textContent, /Includes both:Life/);
+  assert.match(root.querySelector(".fit").textContent, /Add a name/);
+});
