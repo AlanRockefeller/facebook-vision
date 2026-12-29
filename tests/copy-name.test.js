@@ -427,6 +427,7 @@ test("ticked names give the taxon that holds them, which goes in the ID form by 
   assert.deepEqual(asked.at(-1)[2], { name: "Mycena", rank: "section", ids: [1, 5, 3] });
   assert.match(fit(), /AlsoMycenasection/);
   assert.match(fit(), /Includes all 3/);
+  assert.equal(root.querySelector(".fit td.n a.tx").href, "https://www.inaturalist.org/taxa/3", "the section, not the genus of that name");
   assert.equal(root.querySelector(".fit input[type=text]"), null, "closed again");
   const added = root.querySelector(".fit input[type=checkbox]");
   assert.ok(added.checked);
@@ -442,6 +443,9 @@ test("ticked names give the taxon that holds them, which goes in the ID form by 
   assert.deepEqual(copied, ["Mycena (section Mycena)"]);
   assert.equal(box.value, "Mycena");
   assert.deepEqual(picked, ["3"]);
+  root.querySelector(".fit td.n .cp").click();
+  await sleep(700);
+  assert.deepEqual(picked, ["3", "3"], "the one you added, by its id too");
 
   // A slow answer to boxes since changed isn't shown.
   let go;

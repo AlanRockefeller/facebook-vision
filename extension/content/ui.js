@@ -668,10 +668,13 @@
       const out = this.fitOut;
       out.replaceChildren();
       if (others.length) {
-        out.append(h("div", { class: "muted" }, "Also"), h("table", {}, others.map((p) => h("tr", {},
-          h("td", { class: "n" }, this.copyBtn(p.name), taxonLink(p.name)),
-          h("td", { class: "c" }, this.fitCheck({ name: p.name, rank: p.rank })),
-          h("td", { class: "muted" }, p.rank)))));
+        out.append(h("div", { class: "muted" }, "Also"), h("table", {}, others.map((p) => {
+          const id = p.ids && p.ids[p.ids.length - 1]; // one you added: that very taxon
+          return h("tr", {},
+            h("td", { class: "n" }, this.copyBtn(p.name, id && { id, name: p.name }), taxonLink(p.name, id)),
+            h("td", { class: "c" }, this.fitCheck({ name: p.name, rank: p.rank })),
+            h("td", { class: "muted" }, p.rank));
+        })));
       }
       for (const [key, box] of this.fitChecks) box.checked = !!(fit.picks.get(key) || {}).on;
       if (fit.status === "idle") {
