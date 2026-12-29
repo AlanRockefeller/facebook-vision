@@ -77,6 +77,10 @@
   td.p { text-align: right; width: 44px; font-variant-numeric: tabular-nums; }
   td.n { font-style: italic; }
   td.r { width: 64px; }
+  td.c { width: 22px; text-align: center; }
+  td.c input { margin: 0; vertical-align: -2px; cursor: pointer; accent-color: var(--brown); }
+  .fit { border-top: 1px solid var(--rule); margin: 6px 0; padding-top: 5px; }
+  .fit .answer { margin: 2px 0; }
   tr.conf td.n { font-weight: 700; }
   .note { color: var(--note); font-size: 11.5px; font-style: normal; }
   .warn { background: var(--warn-bg); border: 1px solid var(--warn-edge); padding: 5px 7px; border-radius: 6px; margin: 4px 0; }
@@ -135,8 +139,9 @@
       (/^[A-Z][a-z-]+( [a-z-]+){0,2}$/.test(n) ? n.replace(/ /g, "_") : "search?q=" + encodeURIComponent(n));
   }
 
-  function taxonLink(name) {
-    const a = link(taxonUrl(name), name);
+  // id: its taxon, when known; name is then only what's shown.
+  function taxonLink(name, id) {
+    const a = link(id ? `https://www.inaturalist.org/taxa/${Number(id)}` : taxonUrl(name), name);
     a.className = "tx";
     a.title = "Open on iNaturalist";
     // A click leaves the focus where it is: with it in the card, Identify's keys would stop working.
@@ -315,7 +320,7 @@
 
     // The icon left of a name: copies it and, on iNaturalist, puts it in the ID form
     // unless you're writing a comment.
-    copyBtn(name) {
+    copyBtn(name, taxon) {
       const st = this.st;
       const title = st.info.site === "inat" ? "Copy this name and put it in the ID form (only copied while you're writing a comment)" : "Copy this name";
       const b = h("button", { class: "cp", type: "button", title, "aria-label": `Copy ${name}` }, copyIcon());
@@ -324,7 +329,7 @@
       let timer;
       b.addEventListener("click", async (e) => {
         stop(e);
-        const ok = await this.act.copyName(st, name);
+        const ok = await this.act.copyName(st, name, taxon);
         clearTimeout(timer);
         b.className = ok ? "cp ok" : "cp failed";
         b.title = ok ? "Copied" : "Couldn't copy";
@@ -571,6 +576,7 @@
     renderVision() {
       const st = this.st, act = this.act, t = st.vision;
       const sec = this.visionSec;
+      const focused = this.shadow.activeElement; // redrawn while you type a name to add?
       sec.replaceChildren();
       const runLabel = t.status === "idle" ? "Run" : "Run again";
       sec.append(h("h3", {}, h("span", { class: "grow" }, "MycoMap Vision"),
@@ -600,14 +606,22 @@
       sec.append(h("div", { class: "answer" }, v.answer
         ? [this.copyBtn(v.answer.name), h("i", {}, taxonLink(v.answer.name)), ` · ${v.answer.rank} · ${v.answer.pct}%`]
         : "No confident answer"));
-      const table = (title, rows) => rows.length ? [
+      this.fitChecks = new Map();
+      const table = (title, rows, rank) => rows.length ? [
         h("div", { class: "muted" }, title),
         h("table", {}, rows.map((r) => h("tr", { class: r.confident ? "conf" : "" },
           h("td", { class: "n" }, this.copyBtn(r.name), taxonLink(r.name), r.note ? h("div", { class: "note" }, r.note) : null),
+          h("td", { class: "c" }, this.fitCheck({ name: r.name, rank })),
           h("td", { class: "p" }, r.pct == null ? "" : `${r.pct}%`),
           h("td", { class: "muted r" }, r.refs != null ? `${r.refs} refs` : "")))),
       ] : null;
-      sec.append(h("div", {}, table("Species", v.species), table("Genus", v.genus), table("Family", v.family)));
+      sec.append(h("div", {}, table("Species", v.species, "species"), table("Genus", v.genus, "genus"), table("Family", v.family, "family")));
+      if (this.fitChecks.size) {
+        if (!this.fitBox || this.fitSt !== st) this.newFitBox();
+        sec.append(this.fitBox);
+        if (focused && this.fitBox.contains(focused)) focused.focus();
+        this.renderFit();
+      }
       if (v.hints.length) sec.append(h("ul", {}, v.hints.map((x) => h("li", { class: "muted" }, x))));
       const specs = v.specimens.filter((s) => s.photoUrl && s.recordUrl);
       if (specs.length) {
@@ -624,6 +638,128 @@
         v.speciesUrl ? link(v.speciesUrl, "Species page") : null,
         h("span", { class: "muted", style: "flex:1" }, v.usage),
         h("button", { class: "b", onclick: (e) => act.copy(FBVVision.summaryText(v), e.target) }, "Copy")));
+    }
+
+    // -------------------------------------------------- the taxon that fits them all
+    // The box right of a name.
+    fitCheck(p) {
+      const st = this.st;
+      const box = h("input", { type: "checkbox", "aria-label": `Include ${p.name}`, title: "Tick the names it could be, to get the finest taxon that includes them all" });
+      // Leaves the focus where it is, so Identify's keys go on working.
+      box.addEventListener("mousedown", (e) => e.preventDefault());
+      box.addEventListener("change", () => this.act.pickName(st, p, box.checked));
+      this.fitChecks.set(this.act.pickKey(p), box);
+      return box;
+    }
+
+    newFitBox() {
+      this.fitSt = this.st;
+      this.fitOut = h("div", { role: "status" });
+      this.fitBox = h("div", { class: "fit" }, this.fitOut, this.fitAdder());
+    }
+
+    // The names added, and the answer. Leaves the box you type a name in alone.
+    renderFit() {
+      const st = this.st, act = this.act, fit = st.fit;
+      if (this.fitSt !== st || !this.fitOut) return;
+      for (const key of [...this.fitChecks.keys()]) if (this.fitChecks.get(key).closest(".fit")) this.fitChecks.delete(key);
+      // Added by you, or ticked in an answer Vision has since replaced.
+      const others = [...fit.picks].filter(([key]) => !this.fitChecks.has(key)).map(([, p]) => p);
+      const out = this.fitOut;
+      out.replaceChildren();
+      if (others.length) {
+        out.append(h("div", { class: "muted" }, "Also"), h("table", {}, others.map((p) => h("tr", {},
+          h("td", { class: "n" }, this.copyBtn(p.name), taxonLink(p.name)),
+          h("td", { class: "c" }, this.fitCheck({ name: p.name, rank: p.rank })),
+          h("td", { class: "muted" }, p.rank)))));
+      }
+      for (const [key, box] of this.fitChecks) box.checked = !!(fit.picks.get(key) || {}).on;
+      if (fit.status === "idle") {
+        out.append(h("div", { class: "muted" }, "Not sure? Tick the names it could be to get the taxon that includes them all."));
+        return;
+      }
+      if (fit.status === "running") {
+        out.append(h("div", { class: "muted" }, h("span", { class: "spin" }), " Finding the taxon that includes them…"));
+        return;
+      }
+      if (fit.status === "error") {
+        out.append(h("div", { class: "row" }, h("span", { class: "err" }, fit.error), h("button", { class: "b", onclick: () => act.runFit(st) }, "Try again")));
+        return;
+      }
+      const { taxon: t, missing, asGenus } = fit.data;
+      const counted = fit.count - missing.length;
+      if (t) {
+        const name = taxonLink(t.label, t.id);
+        out.append(h("div", { class: "muted" }, counted === 1 ? "Ticked:" : `Includes ${counted === 2 ? "both" : `all ${counted}`}:`),
+          h("div", { class: "answer" }, this.copyBtn(t.label, t), t.level <= 20 ? h("i", {}, name) : name,
+            t.label === t.name && t.rank !== "stateofmatter" ? ` · ${t.rank}` : ""));
+      } else if (counted) {
+        out.append(h("div", { class: "err" }, "iNaturalist has no taxon that includes them all."));
+      }
+      for (const g of asGenus) out.append(h("div", { class: "note" }, `iNaturalist doesn't have ${g.name}, so it counts as ${g.genus}.`));
+      if (missing.length) out.append(h("div", { class: "note" }, `Not counted, because iNaturalist doesn't have ${missing.length === 1 ? "it" : "them"}: ${missing.join(", ")}.`));
+    }
+
+    // "+ Add a name": type one Vision didn't list, and pick it from iNaturalist's matches.
+    fitAdder() {
+      const st = this.st, act = this.act;
+      const wrap = h("div", {});
+      const input = h("input", { type: "text", "aria-label": "Name to add", placeholder: "Name to add (Enter takes the first match)" });
+      const status = h("div", { class: "muted" });
+      const list = h("div", { class: "picks" });
+      const closed = h("button", { class: "b", title: "Add a name Vision didn't list" }, "+ Add a name");
+      let asked = 0, timer, found = null, enter = false;
+      const reset = () => {
+        asked++;
+        clearTimeout(timer);
+        found = null;
+        enter = false;
+        status.textContent = "";
+        list.replaceChildren();
+      };
+      const close = () => {
+        reset();
+        input.value = "";
+        input.blur(); // so Identify's keys work again
+        wrap.replaceChildren(closed);
+      };
+      const pick = (t) => {
+        close();
+        act.pickName(st, { name: t.name, rank: t.rank, ids: t.ids, typed: true }, true);
+      };
+      const look = async () => {
+        const n = ++asked;
+        const r = await act.suggestTaxa(input.value.trim());
+        if (n !== asked) return;
+        found = r.ok ? r.results : null;
+        status.textContent = r.ok ? (found.length ? "" : "iNaturalist has no such name.") : r.error;
+        if (!found) return;
+        if (enter && found.length) return pick(found[0]);
+        list.replaceChildren(...found.map((t) => h("button", { class: "b", onmousedown: (e) => e.preventDefault(), onclick: () => pick(t) },
+          h("i", {}, t.name), ` · ${t.rank}`, t.common ? ` · ${t.common}` : "")));
+      };
+      input.addEventListener("input", () => {
+        reset();
+        if (input.value.trim().length < 2) return;
+        status.textContent = "Looking up…";
+        timer = setTimeout(look, 300);
+      });
+      input.addEventListener("keydown", (e) => {
+        if (e.isComposing) return;
+        if (e.key === "Escape") { e.preventDefault(); close(); }
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        if (found && found.length) pick(found[0]);
+        else enter = true; // the first one, once they're in
+      });
+      closed.addEventListener("mousedown", (e) => e.preventDefault());
+      closed.addEventListener("click", () => {
+        wrap.replaceChildren(h("div", { class: "row" }, h("span", { class: "field applied" }, input,
+          h("button", { class: "clear", type: "button", title: "Cancel", "aria-label": "Cancel adding a name", onclick: close }, "×"))), status, list);
+        input.focus();
+      });
+      wrap.append(closed);
+      return wrap;
     }
 
     // -------------------------------------------------- Codex

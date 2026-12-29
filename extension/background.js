@@ -203,15 +203,65 @@ async function inatObservation(id, fresh) {
   return { ok: true, info };
 }
 
-// Open a name's iNaturalist page in a new tab, or its search when it has none.
-const TAXON_WAIT = 4000; // ms
+const TAXON_WAIT = 4000; // ms, for a page you're waiting to see
+const FIT_WAIT = 15000;
 
+async function taxaApi(path, wait) {
+  const r = await fetch(`https://api.inaturalist.org/v1/taxa${path}`, { credentials: "omit", headers: { Accept: "application/json" }, signal: AbortSignal.timeout(wait) });
+  if (!r.ok) throw new Error(r.status === 429 ? "iNaturalist is getting too many requests. Try again in a minute." : `iNaturalist API: HTTP ${r.status}`);
+  return (await r.json()).results || [];
+}
+
+const findTaxon = async (name, rank, wait) =>
+  FBVInat.taxonMatch(await taxaApi(`?per_page=30&q=${encodeURIComponent(FBVInat.plainName(name))}`, wait), name, rank);
+
+// Answers already had, so that each box you tick asks only about its own name.
+const taxa = new Map(); // key -> Promise
+function once(key, ask) {
+  let p = taxa.get(key);
+  if (!p) {
+    p = ask();
+    p.catch(() => taxa.delete(key));
+    taxa.set(key, p);
+    while (taxa.size > 500) taxa.delete(taxa.keys().next().value);
+  }
+  return p;
+}
+
+// The finest taxon that holds every one of the names: { name, rank, ids } each, ids
+// (its ancestors' and its own) when it's known already. A name iNaturalist doesn't
+// have counts as its genus; if it hasn't that either it's left out, and `missing`.
+async function fitTaxon(names) {
+  const find = (name, rank) => once(`${rank || ""}|${name}`, () => findTaxon(name, rank, FIT_WAIT));
+  const missing = [], asGenus = [], lists = [];
+  await Promise.all(names.map(async (n) => {
+    if (n.ids) return lists.push(n.ids);
+    let t = await find(n.name, n.rank);
+    const genus = (/^([A-Z][a-z-]+) /.exec(n.name) || [])[1];
+    if (!t && genus && (t = await find(genus, "genus"))) asGenus.push({ name: n.name, genus });
+    if (t) lists.push(t.ancestor_ids);
+    else missing.push(n.name);
+  }));
+  const id = FBVInat.commonTaxon(lists);
+  if (!id) return { ok: true, taxon: null, missing, asGenus };
+  const t = await once(`id|${id}`, async () => (await taxaApi(`/${Number(id)}`, FIT_WAIT))[0]);
+  if (!t) throw new Error("iNaturalist didn't return that taxon.");
+  return { ok: true, taxon: { id: t.id, name: t.name, rank: t.rank, level: t.rank_level, label: FBVInat.taxonLabel(t) }, missing, asGenus };
+}
+
+// iNaturalist's matches for what you've typed, common names included.
+async function suggestTaxa(q) {
+  const list = await taxaApi(`/autocomplete?per_page=8&q=${encodeURIComponent(FBVInat.plainName(q))}`, FIT_WAIT);
+  return { ok: true, results: list.filter((t) => t.is_active !== false && t.ancestor_ids)
+    .map((t) => ({ name: t.name, rank: t.rank, common: t.preferred_common_name || "", ids: t.ancestor_ids })) };
+}
+
+// Open a name's iNaturalist page in a new tab, or its search when it has none.
 async function openTaxon(name, behind, from) {
   const q = FBVInat.plainName(name);
   let url = "https://www.inaturalist.org/taxa/search?q=" + encodeURIComponent(q);
   try {
-    const r = await fetch(`https://api.inaturalist.org/v1/taxa?per_page=30&q=${encodeURIComponent(q)}`, { credentials: "omit", headers: { Accept: "application/json" }, signal: AbortSignal.timeout(TAXON_WAIT) });
-    const taxon = r.ok && FBVInat.taxonMatch((await r.json()).results, name);
+    const taxon = await findTaxon(name, null, TAXON_WAIT);
     if (taxon) url = `https://www.inaturalist.org/taxa/${Number(taxon.id)}`;
   } catch {
     /* no answer: the search */
@@ -321,6 +371,10 @@ function handleMessage(msg, sender) {
       return inatObservation(String(msg.id), !!msg.fresh).catch((e) => ({ ok: false, error: e.message || String(e) }));
     case "openTaxon":
       return openTaxon(String(msg.name || ""), !!msg.behind, sender && sender.tab);
+    case "fitTaxon":
+      return fitTaxon(msg.names || []).catch((e) => ({ ok: false, error: e.message || String(e) }));
+    case "suggestTaxa":
+      return suggestTaxa(String(msg.q || "")).catch((e) => ({ ok: false, error: e.message || String(e) }));
     case "geocode":
       return geocode(msg.q).catch((e) => ({ ok: false, error: e.message || String(e) }));
     case "usage":

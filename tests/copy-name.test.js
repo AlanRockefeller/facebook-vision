@@ -390,3 +390,82 @@ test("the name is picked from iNaturalist's list once it's up, unless you've typ
     assert.deepEqual(picked, typed ? [] : ["2"]);
   }
 });
+
+test("ticked names give the taxon that holds them, which goes in the ID form by its id", async () => {
+  const { w, doc, root, copied, box } = await openCard();
+  const base = w.browser.runtime.sendMessage;
+  const asked = [];
+  let hold = null;
+  w.browser.runtime.sendMessage = async (m) => {
+    if (m.type === "suggestTaxa") return { ok: true, results: [{ name: "Mycena", rank: "section", common: "", ids: [1, 5, 3] }, { name: "Mycena", rank: "genus", common: "Bonnets", ids: [1, 5] }] };
+    if (m.type !== "fitTaxon") return base(m);
+    asked.push(JSON.parse(JSON.stringify(m.names)));
+    if (hold) await hold;
+    return { ok: true, taxon: { id: 3, name: "Mycena", rank: "section", level: 13, label: `Mycena (section Mycena)` }, missing: [], asGenus: [{ name: "Mycena sp. 'XX99'", genus: "Mycena" }] };
+  };
+  const rows = [...root.querySelectorAll("td.n")];
+  const boxes = rows.map((td) => td.nextSibling.querySelector("input[type=checkbox]"));
+  assert.ok(boxes.every(Boolean), "right of every name");
+  const fit = () => root.querySelector(".fit").textContent;
+  assert.match(fit(), /Not sure\?/);
+  boxes[0].click();
+  boxes[1].click();
+  await sleep(20);
+  const [a, b] = ANSWER.ranks.species.map((r) => r.name);
+  assert.deepEqual(asked.at(-1), [{ name: a, rank: "species" }, { name: b, rank: "species" }]);
+  assert.match(fit(), /Includes both:Mycena \(section Mycena\)/);
+  assert.match(fit(), /doesn't have Mycena sp\. 'XX99', so it counts as Mycena/);
+  assert.equal(root.querySelector(".fit a.tx").href, "https://www.inaturalist.org/taxa/3");
+
+  // Add one: typed, then Enter before the matches are in.
+  [...root.querySelectorAll(".fit button")].find((x) => /Add a name/.test(x.textContent)).click();
+  const input = root.querySelector(".fit input[type=text]");
+  input.value = "Mycena";
+  input.dispatchEvent(new w.Event("input"));
+  input.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Enter", cancelable: true }));
+  await sleep(400);
+  assert.deepEqual(asked.at(-1)[2], { name: "Mycena", rank: "section", ids: [1, 5, 3] });
+  assert.match(fit(), /AlsoMycenasection/);
+  assert.match(fit(), /Includes all 3/);
+  assert.equal(root.querySelector(".fit input[type=text]"), null, "closed again");
+  const added = root.querySelector(".fit input[type=checkbox]");
+  assert.ok(added.checked);
+  added.click();
+  await sleep(20);
+  assert.equal(asked.at(-1).length, 2);
+  assert.match(fit(), /AlsoMycenasection/, "one you added stays listed");
+
+  // Its icon: the label is copied, the plain name typed, and the taxon itself picked.
+  const { picked } = list(doc, [["Mycena", "Genus"], ["x", ""], ["Mycena", "Section"]]);
+  root.querySelector(".fit .answer .cp").click();
+  await sleep(700);
+  assert.deepEqual(copied, ["Mycena (section Mycena)"]);
+  assert.equal(box.value, "Mycena");
+  assert.deepEqual(picked, ["3"]);
+
+  // A slow answer to boxes since changed isn't shown.
+  let go;
+  hold = new Promise((r) => (go = r));
+  boxes[2].click();
+  for (const x of [boxes[0], boxes[1], boxes[2]]) x.click();
+  go();
+  await sleep(20);
+  assert.match(fit(), /Not sure\?/);
+  assert.ok(boxes.every((x) => !x.checked));
+});
+
+test("the card redrawn while you type a name to add: the text and the cursor stay", async () => {
+  const { w, doc, root } = await openCard();
+  [...root.querySelectorAll(".fit button")].find((x) => /Add a name/.test(x.textContent)).click();
+  const input = root.querySelector(".fit input[type=text]");
+  input.value = "Myc";
+  assert.equal(root.activeElement, input);
+  root.querySelector("h3 button").click(); // Run again
+  await sleep(100);
+  assert.equal(root.querySelector(".fit input[type=text]"), input);
+  assert.equal(input.value, "Myc");
+  assert.equal(root.activeElement, input);
+  input.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+  assert.equal(root.querySelector(".fit input[type=text]"), null);
+  assert.equal(root.activeElement, null, "Identify's keys work again");
+});

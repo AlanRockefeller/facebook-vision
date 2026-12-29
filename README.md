@@ -22,7 +22,7 @@ It also works in **iNaturalist's Identify** (`inaturalist.org/observations/ident
 | --- | --- |
 | vision.mycomap.org (API v1, keeps nothing) | photos re-encoded to ≤1024 px without EXIF; the place if set; the date (today for Facebook, the observed date for iNaturalist) |
 | OpenAI, through your local `codex` | photos (≤1600 px), post text, group name, up to 10 visible comments, date, place name |
-| api.inaturalist.org | the id of the observation you open (public API, no cookies) |
+| api.inaturalist.org | the id of the observation you open; a provisional name you click; the names you tick or type to find a taxon that includes them (public API, no cookies) |
 | nominatim.openstreetmap.org | only place names you look up or highlight, or Codex's place guess when you click "Use for Vision" |
 
 **Codex runs locked down**, because the prompt carries text written by other people:
@@ -104,6 +104,11 @@ The read-only sandbox alone isn't enough: it still lets commands read any file o
   - While you're writing a comment, an ID's remark or an edit of either, the name is only copied, and the ID form is left alone. That means the cursor is in that text box, or the open box has text in it. To fill the ID form anyway, click its species box first.
   - iNaturalist writes names without a rank below species, so *Amanita muscaria* subsp. *flavivolvata* goes in the ID form as *Amanita muscaria flavivolvata*. The copied text keeps the "subsp.".
   - The name goes in the form's species box, replacing any taxon already picked there, and iNaturalist lists its matches. The one with exactly that name is picked for you, then Save yourself. When there's none (a synonym or provisional name), or two taxa share the name, the list stays open for you to pick: iNaturalist only accepts a name picked from its list, and empties the box if you leave it without picking.
+- **When you're not sure (the boxes right of Vision's names):** tick every name it could be, and the card shows the finest taxon in iNaturalist's taxonomy that includes them all. That can be a section, such as *Mycena* (section *Calodontes*), or as high as Agaricomycetes.
+  - **+ Add a name** adds one Vision didn't list. Type a scientific or common name and pick it from iNaturalist's matches, or press Enter for the first. It gets a box too.
+  - The taxon has a copy icon like the other names, which puts that very taxon in the ID form: the section *Mycena*, not the genus.
+  - A name iNaturalist doesn't have counts as its genus, and the card says so. If it doesn't have the genus either, the name isn't counted, and the card says that.
+  - The ticks stay with the observation until the tab is reloaded.
 - **Opening a name:** click a name on the card to open its iNaturalist page, with its photos, in a new tab. A provisional name (`sp. 'CA01'`) or one with a rank in it (`subsp.`) is looked up with iNaturalist's API when you click it, and opens the taxon with exactly that name, or the one iNaturalist has since moved it to. If there's no such taxon, or several, or no answer within 4 seconds, iNaturalist's taxon search opens instead.
 - **Tagging (the card's T):** the small grey **T** in the card's top-left corner is a button. It adds `@username` mentions to iNaturalist's open text box for everyone who has commented on or identified the observation, except:
   - you;

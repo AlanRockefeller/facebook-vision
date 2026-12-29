@@ -72,3 +72,20 @@ test("obscured place is marked; no location or date gives null", () => {
   assert.equal(info.date, null);
   assert.equal(info.codexExtra.coordinates, "");
 });
+
+test("the finest taxon that holds them all, and how it's written", () => {
+  const section = [1, 2, 20, 21, 30], species = [1, 2, 20, 22];
+  assert.equal(Inat.commonTaxon([section, [1, 2, 20, 21, 31]]), 21, "a section");
+  assert.equal(Inat.commonTaxon([section, species]), 20);
+  assert.equal(Inat.commonTaxon([section, [1, 2, 20]]), 20, "one that holds the other");
+  assert.equal(Inat.commonTaxon([section]), 30, "one alone is itself");
+  assert.equal(Inat.commonTaxon([section, [9]]), null);
+  assert.equal(Inat.commonTaxon([]), null);
+  const ancestors = [{ rank: "family", name: "Mycenaceae" }, { rank: "genus", name: "Mycena" }];
+  assert.equal(Inat.taxonLabel({ name: "Mycena", rank: "section", ancestors }), "Mycena (section Mycena)");
+  assert.equal(Inat.taxonLabel({ name: "Mycena", rank: "genus", ancestors }), "Mycena");
+  assert.equal(Inat.taxonLabel({ name: "Amanita muscaria", rank: "complex" }), "Amanita muscaria (complex)");
+  const both = [{ id: 1, name: "Mycena", rank: "genus" }, { id: 2, name: "Mycena", rank: "section" }];
+  assert.equal(Inat.taxonMatch(both, "Mycena", "genus").id, 1);
+  assert.equal(Inat.taxonMatch(both, "Mycena"), null);
+});

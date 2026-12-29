@@ -216,3 +216,41 @@ test("a name is opened at its own iNaturalist page, else in the search, beside i
     assert.equal((await open(P, how)).url, search(P));
   }
 });
+
+test("fitTaxon: names are looked up once each; one iNaturalist lacks counts as its genus, or not at all", async () => {
+  const { listeners, ctx } = loadWorker();
+  const DB = [
+    { id: 55922, name: "Mycena", rank: "genus", ancestor_ids: [1, 55922] },
+    { id: 1513663, name: "Mycena", rank: "section", ancestor_ids: [1, 55922, 1513663] },
+    { id: 7, name: "Mycena galericulata", rank: "species", ancestor_ids: [1, 55922, 1513663, 7] },
+    { id: 8, name: "Mycena maculata", rank: "species", ancestor_ids: [1, 55922, 1513663, 8] },
+  ];
+  const asked = [];
+  let down = false;
+  ctx.fetch = async (url) => {
+    asked.push(url);
+    if (down) return { ok: false, status: 429 };
+    const id = /\/taxa\/(\d+)$/.exec(url);
+    if (id) return { ok: true, json: async () => ({ results: DB.filter((t) => t.id === Number(id[1])).map((t) => ({ ...t, rank_level: 13, ancestors: [{ rank: "genus", name: "Mycena" }] })) }) };
+    const q = new URL(url).searchParams.get("q");
+    return { ok: true, json: async () => ({ results: DB.filter((t) => t.name.includes(q)) }) };
+  };
+  const fit = async (...names) => JSON.parse(JSON.stringify(await new Promise((r) => listeners.message({ type: "fitTaxon", names }, {}, r))));
+  const sp = (name) => ({ name, rank: "species" });
+  const two = await fit(sp("Mycena galericulata"), sp("Mycena maculata"));
+  assert.deepEqual(two, { ok: true, taxon: { id: 1513663, name: "Mycena", rank: "section", level: 13, label: "Mycena (section Mycena)" }, missing: [], asGenus: [] });
+  assert.equal(asked.length, 3);
+  // The genus row, and a provisional name that isn't there.
+  const third = await fit(sp("Mycena galericulata"), sp("Mycena sp. 'XX99'"));
+  assert.equal(third.taxon.id, 55922);
+  assert.deepEqual(third.asGenus, [{ name: "Mycena sp. 'XX99'", genus: "Mycena" }]);
+  assert.ok(!asked.slice(3).some((u) => u.includes("galericulata")), "not asked again");
+  assert.equal((await fit({ name: "Mycena", rank: "genus" }, sp("Mycena maculata"))).taxon.id, 55922);
+  const none = await fit(sp("Nonesuch alba"));
+  assert.deepEqual(none, { ok: true, taxon: null, missing: ["Nonesuch alba"], asGenus: [] });
+  assert.equal((await fit({ name: "x", rank: "species", ids: [1, 55922, 9] }, sp("Mycena maculata"))).taxon.id, 55922, "ids sent along need no lookup");
+  down = true;
+  assert.match((await fit(sp("Mycena alba"))).error, /too many requests/);
+  down = false;
+  assert.equal((await fit(sp("Mycena alba"))).ok, true, "a failure isn't kept");
+});
