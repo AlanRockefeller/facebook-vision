@@ -196,7 +196,9 @@ test("a name is opened at its own iNaturalist page, else in the search, beside i
   const search = (n) => "https://www.inaturalist.org/taxa/search?q=" + encodeURIComponent(n);
   const open = async (name, how, opts = {}) => {
     answer = how;
+    const before = tabs.length;
     await new Promise((resolve) => listeners.message(Object.assign({ type: "openTaxon", name }, opts), { tab: { id: 7, windowId: 2, index: 3 } }, resolve));
+    assert.equal(tabs.length, before + 1, "one tab per click");
     return tabs.at(-1);
   };
   const P = "Hygrocybe sp. 'flavescens-PNW06'";
