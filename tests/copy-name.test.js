@@ -504,6 +504,7 @@ test("names added: two of the same name and rank both count; one Vision listed i
   assert.deepEqual(names.map((n) => n.ids), [[1, 6]], "each has its own box");
   await add(2);
   assert.equal(names.length, 2);
+  assert.deepEqual(names[1].ids, [1, 5, 7], "still the very taxon you picked");
   assert.ok(root.querySelector("td.c input").checked, "Vision's own row");
   assert.equal(root.querySelectorAll(".fit td.n").length, 2);
   empty = true;

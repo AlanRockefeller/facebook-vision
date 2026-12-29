@@ -728,7 +728,7 @@
         close();
         const row = { name: t.name, rank: t.rank };
         // One Vision listed too: just tick it.
-        act.pickName(st, this.fitChecks.has(act.pickKey(row)) ? row : { ...row, ids: t.ids, typed: true }, true);
+        act.pickName(st, this.fitChecks.has(act.pickKey(row)) ? { ...row, rowIds: t.ids } : { ...row, ids: t.ids, typed: true }, true);
       };
       const look = async () => {
         const n = ++asked;

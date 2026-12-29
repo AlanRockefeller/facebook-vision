@@ -524,6 +524,7 @@
     // st.fit.picks: key -> { name, rank, ids, typed, on }: the names ticked on the
     // card, and those you added (typed), which stay listed when unticked. ids: the
     // ancestors' and its own, for one you added: two taxa can share name and rank.
+    // rowIds: the same, for one you added that is ticked on Vision's own row.
     const pickKey = (p) => (p.ids ? `id|${p.ids[p.ids.length - 1]}` : `${p.rank}|${p.name}`);
 
     function pickName(st, p, on) {
@@ -535,7 +536,7 @@
     }
 
     async function runFit(st) {
-      const names = [...st.fit.picks.values()].filter((p) => p.on).map(({ name, rank, ids }) => ({ name, rank, ids }));
+      const names = [...st.fit.picks.values()].filter((p) => p.on).map(({ name, rank, ids, rowIds }) => ({ name, rank, ids: ids || rowIds }));
       const fit = (st.fit = { picks: st.fit.picks, status: names.length ? "running" : "idle", count: names.length });
       refresh(st, "fit");
       if (!names.length) return;
