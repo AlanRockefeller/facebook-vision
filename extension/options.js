@@ -10,8 +10,9 @@ function el(tag, text, attrs) {
 }
 
 async function load() {
-  const s = await store.get(["visionKey", "codexModel", "codexEffort", "codexMaxPhotos", "savedPlaces", "groupPlaces", "skipAhead"]);
+  const s = await store.get(["visionKey", "visionLocalKey", "codexModel", "codexEffort", "codexMaxPhotos", "savedPlaces", "groupPlaces", "skipAhead"]);
   $("key").value = s.visionKey || "";
+  $("localKey").value = s.visionLocalKey || "";
   $("model").value = s.codexModel || "";
   $("effort").value = s.codexEffort || "";
   $("maxPhotos").value = s.codexMaxPhotos || 6;
@@ -89,6 +90,22 @@ $("testKey").onclick = async () => {
     $("keyStatus").textContent = r.error;
     $("keyStatus").className = "bad";
   }
+};
+
+$("saveLocal").onclick = async () => {
+  await store.set({ visionLocalKey: $("localKey").value.trim() });
+  $("localStatus").textContent = "Saved.";
+  $("localStatus").className = "ok";
+};
+
+$("testLocal").onclick = async () => {
+  const key = $("localKey").value.trim();
+  if (!key) return;
+  $("localStatus").textContent = "Testing…";
+  $("localStatus").className = "muted";
+  const r = await browser.runtime.sendMessage({ type: "localUsage", key });
+  $("localStatus").textContent = r.ok ? "Works." : r.error;
+  $("localStatus").className = r.ok ? "ok" : "bad";
 };
 
 $("saveCodex").onclick = async () => {

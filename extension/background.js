@@ -4,6 +4,9 @@
 "use strict";
 
 const VISION = "https://vision.mycomap.org/api/v1";
+// A Vision running on this computer: the same API v1, without an allowance.
+const LOCAL = "http://127.0.0.1:8020/api";
+const LOCAL_WAIT = 30e3; // ms; it normally answers in under a second
 const HOST_NAME = "fbvision_codex";
 const VISION_LONG = 1024;
 const VISION_MAX_WAIT = 300; // seconds; a longer wait is shown as an error
@@ -11,6 +14,7 @@ const CODEX_LONG = 1600;
 
 const DEFAULTS = {
   visionKey: "",
+  visionLocalKey: "",
   codexModel: "",
   codexEffort: "",
   codexMaxPhotos: 6,
@@ -111,11 +115,52 @@ async function readError(r) {
   return { status: r.status, body, retryAfter: r.headers.get("Retry-After"), message: FBVVision.errorMessage(r.status, body, r.headers.get("Retry-After")) };
 }
 
-async function identifyVision({ postId, photos, place, date }) {
+// Why the Vision on this computer can't be asked now, or "" when it's ready. Asked
+// before each request: a refused connection fails at once, and while its models load
+// (about 30 s) a request would hang.
+async function localOff() {
+  try {
+    const r = await fetch(LOCAL + "/health", { credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(2000) });
+    const state = r.ok ? ((await r.json()).preload || {}).state : "";
+    if (state === "ready") return "";
+    return state === "loading" ? "it's still loading" : "it isn't ready";
+  } catch (e) {
+    return e && e.name === "TimeoutError" ? "it didn't answer in time" : "it isn't running";
+  }
+}
+
+// { data }, or { why } it has to be vision.mycomap.org.
+async function identifyLocal(form, key) {
+  try {
+    const r = await fetch(LOCAL + "/v1/identify", {
+      method: "POST", body: form, credentials: "omit", headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(LOCAL_WAIT),
+    });
+    if (r.ok) return { data: await r.json() };
+    if (r.status === 401) return { why: "it rejected its key; check it in the settings" };
+    const body = await r.json().catch(() => null);
+    // The server's own check of an iNaturalist observation for DNA data.
+    if (body && body.code === "not_local") return { why: String(body.detail || "it doesn't take this one").replace(/: ask vision\.mycomap\.org instead$/, "") };
+    return { why: `it couldn't do this one (HTTP ${r.status})` };
+  } catch (e) {
+    return { why: e && e.name === "TimeoutError" ? "it didn't answer in time" : "it stopped answering" };
+  }
+}
+
+// Asks the Vision on this computer when its key is set, and vision.mycomap.org when
+// that isn't running, fails or may not take this find. notLocal: a reason already known.
+// localOnly: don't go on to the site (it's in a wait). The reply's notLocal says why it
+// wasn't answered here; it's absent when no local Vision is set up.
+async function identifyVision({ postId, photos, place, date, notLocal, localOnly }) {
   const s = await settings();
-  if (!s.visionKey) return { ok: false, error: "Add your MycoMap Vision key in the extension's settings.", needsKey: true };
   const urls = (photos || []).slice(0, 10);
   if (!urls.length) return { ok: false, error: "This post has no photos to send." };
+  let why;
+  if (s.visionLocalKey) why = notLocal || (await localOff());
+  const tryLocal = why === "";
+  if (!tryLocal) {
+    if (localOnly) return { ok: false, notLocal: why };
+    if (!s.visionKey) return noSiteKey(why);
+  }
   const blobs = await Promise.all(urls.map((u) => resized(u, VISION_LONG)));
 
   const form = new FormData();
@@ -127,21 +172,40 @@ async function identifyVision({ postId, photos, place, date }) {
     form.append("longitude", place.lng.toFixed(4));
   }
   if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) form.append("observed_on", date);
+  if (tryLocal) {
+    const local = await identifyLocal(form, s.visionLocalKey);
+    if (local.data) return { ok: true, data: local.data, local: true };
+    why = local.why;
+    if (localOnly) return { ok: false, notLocal: why };
+    if (!s.visionKey) return noSiteKey(why);
+  }
   const r = await visionFetch("/identify", { method: "POST", body: form }, s.visionKey);
-  if (r.ok) return { ok: true, data: await r.json() };
+  if (r.ok) return { ok: true, data: await r.json(), notLocal: why };
   const err = await readError(r);
   const code = err.body && err.body.code;
   // retryIn: a short wait (busy, or the per-minute limit) that the page sits out
   // and then asks again. A used-up monthly allowance isn't one.
   const wait = Number((err.body && err.body.retry_after_seconds) || err.retryAfter) || 0;
   const passes = (r.status === 429 || r.status === 503) && code !== "quota_exceeded" && wait > 0 && wait <= VISION_MAX_WAIT;
-  return { ok: false, error: err.message, status: r.status, needsKey: r.status === 401 || code === "key_inactive", retryIn: passes ? wait : undefined, limited: code === "rate_limited" };
+  return { ok: false, error: err.message, status: r.status, needsKey: r.status === 401 || code === "key_inactive", retryIn: passes ? wait : undefined, limited: code === "rate_limited", notLocal: why };
+}
+
+function noSiteKey(why) {
+  const add = "Add your MycoMap Vision key in the extension's settings.";
+  return { ok: false, needsKey: true, error: why ? `The Vision on this computer can't answer this one: ${why}. ${add}` : add };
 }
 
 async function visionUsage(key) {
   const r = await visionFetch("/usage", {}, key);
   if (!r.ok) return { ok: false, error: (await readError(r)).message };
   return { ok: true, data: await r.json() };
+}
+
+async function localUsage(key) {
+  const off = await localOff();
+  if (off) return { ok: false, error: `The Vision on this computer can't be used now: ${off}.` };
+  const r = await fetch(LOCAL + "/v1/usage", { credentials: "omit", headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(5000) });
+  return r.ok ? { ok: true } : { ok: false, error: r.status === 401 ? "It rejected this key." : `It refused the request (HTTP ${r.status}).` };
 }
 
 // ------------------------------------------------------------------ geocoding
@@ -386,6 +450,8 @@ function handleMessage(msg, sender) {
       return geocode(msg.q).catch((e) => ({ ok: false, error: e.message || String(e) }));
     case "usage":
       return visionUsage(msg.key).catch((e) => ({ ok: false, error: e.message || String(e) }));
+    case "localUsage":
+      return localUsage(msg.key).catch((e) => ({ ok: false, error: e.message || String(e) }));
     case "helperPing":
       return browser.runtime.sendNativeMessage(HOST_NAME, { type: "ping" })
         .then((r) => ({ ok: true, data: r }))

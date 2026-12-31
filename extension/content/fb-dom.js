@@ -163,6 +163,22 @@
     return out;
   }
 
+  // Where the links in a post, its previews and its comments go outside Facebook. A
+  // preview shows only a title, and Facebook wraps the address in its own redirect.
+  function linksOut(unit, loc) {
+    const out = new Set();
+    for (const a of unit.querySelectorAll("a[href]")) {
+      try {
+        let u = new URL(a.getAttribute("href"), loc.href || "https://www.facebook.com/");
+        if (/(^|\.)facebook\.com$/.test(u.hostname) && u.pathname === "/l.php") u = new URL(u.searchParams.get("u"));
+        if (/^https?:$/.test(u.protocol) && !/(^|\.)facebook\.com$/.test(u.hostname)) out.add(u.origin + u.pathname);
+      } catch {
+        /* not an address */
+      }
+    }
+    return [...out];
+  }
+
   function hiddenCount(unit, photos) {
     if (!photos.length) return 0;
     let n = 0;
@@ -283,7 +299,7 @@
       // A message in a Messenger chat (often a shared post): the whole bubble is the text.
       return {
         postId: postIdOf(unit, loc, photos), groupId: "", groupName: "", chat: true,
-        text: textOf(unit).slice(0, 4000), comments: [], photos: photos.map((p) => p.src),
+        text: textOf(unit).slice(0, 4000), comments: [], routeText: linksOut(unit, loc), photos: photos.map((p) => p.src),
         hiddenCount: hiddenCount(unit, photos),
       };
     }
@@ -294,6 +310,7 @@
       groupName,
       text: textOf(messageEl(unit)),
       comments: comments(unit, 10),
+      routeText: [...comments(unit, Infinity), ...linksOut(unit, loc)], // see FBVVision.notLocal
       photos: photos.map((p) => p.src),
       hiddenCount: hiddenCount(unit, photos),
     };

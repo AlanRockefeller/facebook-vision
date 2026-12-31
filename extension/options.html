@@ -18,7 +18,7 @@
 </head>
 <body>
 <h1>Facebook Vision</h1>
-<p class="muted">Each Facebook post with photos gets a <b>[Vision | Codex]</b> button. Vision sends the photos (at most 1024 px, without EXIF) today's date and any place you set to vision.mycomap.org, which keeps nothing. Codex runs on this computer and sends the photos, the post text, the group name and visible comments to OpenAI with your ChatGPT login. Place names you type are looked up on OpenStreetMap.</p>
+<p class="muted">Each Facebook post with photos gets a <b>[Vision | Codex]</b> button. Vision sends the photos (at most 1024 px, without EXIF) today's date and any place you set to vision.mycomap.org, which keeps nothing, or to a Vision on this computer if you set one up below. Codex runs on this computer and sends the photos, the post text, the group name and visible comments to OpenAI with your ChatGPT login. Place names you type are looked up on OpenStreetMap.</p>
 <p class="muted">On iNaturalist (Identify and observation pages) the button reads the observation from iNaturalist's public API. Vision also gets the observation's public coordinates and date. Codex also gets its notes, observation fields, IDs and comments. A DNA barcode is looked up on this computer, in a downloaded copy of MycoMap's sequences.</p>
 
 <h2>MycoMap Vision</h2>
@@ -26,6 +26,10 @@
 <input type="password" id="key" placeholder="vision_…" autocomplete="off">
 <div><button id="saveKey">Save</button><button id="testKey">Test</button> <span id="keyStatus" class="muted"></span></div>
 <p class="muted">Ask for a key at mycomap.org/vision-keys. Testing reads your usage and doesn't use up an identification.</p>
+<label for="localKey">Key of a Vision on this computer (optional)</label>
+<input type="password" id="localKey" autocomplete="off">
+<div><button id="saveLocal">Save</button><button id="testLocal">Test</button> <span id="localStatus" class="muted"></span></div>
+<p class="muted">For a copy of Vision's API running at 127.0.0.1:8020. With its key here it's asked first, and vision.mycomap.org only when it isn't running or can't answer. Finds that have DNA data or may be sequenced always go to vision.mycomap.org. Clear the box and save to stop using it.</p>
 
 <h2>Codex</h2>
 <div><span id="helper" class="muted">Checking the helper…</span> <button id="recheck">Check again</button></div>
