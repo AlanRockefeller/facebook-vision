@@ -152,14 +152,15 @@ async function identifyLocal(form, key) {
 
 // Asks the Vision on this computer when its key is set, and vision.mycomap.org when
 // that isn't running, fails or may not take this find. notLocal: a reason already known.
-// localOnly: don't go on to the site (it's in a wait). The reply's notLocal says why it
+// localOnly: don't go on to the site (it's in a wait, or nobody pressed). unasked:
+// nobody pressed, so don't start the one here either. The reply's notLocal says why it
 // wasn't answered here; it's absent when no local Vision is set up.
-async function identifyVision({ postId, photos, place, date, notLocal, localOnly }) {
+async function identifyVision({ postId, photos, place, date, notLocal, localOnly, unasked }) {
   const s = await settings();
   const urls = (photos || []).slice(0, 10);
   if (!urls.length) return { ok: false, error: "This post has no photos to send." };
   let why;
-  if (s.visionLocalKey) why = notLocal || (await localOff());
+  if (s.visionLocalKey) why = notLocal || (await localOff(!unasked));
   const tryLocal = why === "";
   if (!tryLocal) {
     if (localOnly) return { ok: false, notLocal: why };

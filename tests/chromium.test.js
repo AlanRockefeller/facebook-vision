@@ -330,7 +330,8 @@ test("Vision on this computer is asked first; the site when it's off, loading, f
   assert.deepEqual(sent, ["vision_start"]);
   health = down;
   assert.equal((await ctx.localUp()).up, false);
-  assert.deepEqual(sent, ["vision_start"], "only looking doesn't start it");
+  assert.deepEqual(await run(down, yes, { localOnly: true, unasked: true }), ["health", { ok: false, notLocal: "it isn't running" }]);
+  assert.deepEqual(sent, ["vision_start"], "neither looking nor a look-up nobody pressed for starts it");
   helper = async () => ({ type: "error", message: "Unknown request 'vision_start'." }); // an older helper
   await site([down], "health,site", /^it isn't running$/);
 

@@ -99,9 +99,9 @@ def start(folder: str | None, port: int = PORT, idle: float = IDLE, poll: float 
 def stop(server: subprocess.Popen) -> None:
     if server.poll() is not None:
         return
-    server.terminate()
+    server.terminate()  # it takes no new requests, finishes the ones it has, and exits
     try:
-        server.wait(10)
+        server.wait(30)
     except subprocess.TimeoutExpired:
         server.kill()
         server.wait()
@@ -132,8 +132,9 @@ def supervise(folder: str, port: int, idle: float, poll: float) -> None:
                 pass
             found = health(port) or {}
             ready = ready or (found.get("preload") or {}).get("state") == "ready"
-            count = (found.get("queue") or {}).get("batches")  # how many finds it has answered
-            if count is not None and count != answered:
+            queue = found.get("queue") or {}
+            count = queue.get("batches")  # how many finds it has answered
+            if queue.get("queued_jobs") or (count is not None and count != answered):
                 answered, active = count, time.monotonic()
             elif time.monotonic() - active > idle:
                 return

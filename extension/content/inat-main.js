@@ -16,7 +16,9 @@
   const SETTLE_MS = 800;
   const SETTLE_OPEN_MS = 200; // with the card left open, when Vision is on this computer
   let seen = { id: null, at: 0 };
-  let localUp = false; // the Vision on this computer is running; asked anew for each observation
+  let localUp = false; // the Vision on this computer is running
+  let localAsked = { at: 0 }; // the latest question whether it is
+  const LOCAL_FRESH_MS = 10000; // it can start or stop while you stay on an observation
   let lookAlong = true; // setting
   let cardOpen = false; // you left the card open on the observation shown last
   let skipOpen = null; // when skipping ahead: whether it was open before the press that opened it
@@ -27,9 +29,11 @@
   const looksAlong = () => lookAlong && localUp && cardOpen && !!(current && current.modal);
 
   function arrive(id) {
-    if (arrived.id === id) return;
-    arrived = { id, at: Date.now() };
+    if (arrived.id !== id) arrived = { id, at: Date.now() };
+    else if (document.hidden || Date.now() - localAsked.at < LOCAL_FRESH_MS) return;
+    const asked = (localAsked = { at: Date.now() });
     browser.runtime.sendMessage({ type: "localUp" }).catch(() => null).then((r) => {
+      if (asked !== localAsked) return; // a later question's answer counts
       const was = localUp;
       localUp = !!(r && r.up);
       if (localUp !== was) schedule();
@@ -389,7 +393,8 @@
   const clickTool = act.clickTool;
   act.clickTool = async (st, tool, highlight) => {
     const id = st.info.obsId;
-    const starts = tool !== "dna" && (st[tool].status === "idle" || st[tool].status === "error");
+    const t = st[tool];
+    const starts = tool !== "dna" && (t.status === "idle" || t.status === "error" || (t.status === "running" && t.unasked && !t.pressed));
     const cur = Inat.currentObservation(document, location);
     const here = !!cur && cur.id === id;
     const wasOpen = !!core.cardState();

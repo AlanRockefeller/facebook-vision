@@ -62,7 +62,7 @@ If you run a copy of Vision's API v1 at `http://127.0.0.1:8020/api`, paste its k
 
 **Starting it:** run `host/install-host.sh --local-vision DIR` once, with the folder that holds its `serve_local.py` and `.venv`. Then the helper starts it when you press Vision on a find that may run locally, and the site answers while it loads. It's stopped after 20 minutes without a new answer. `--local-vision none` turns this off. Without it you start the server yourself.
 - One that something else started is used, and never stopped.
-- It isn't started when less than 14 GB of memory is free (it takes about 10 GB). After a failed start it isn't tried again for 5 minutes. The card says so in both cases. The server's output is in `$XDG_RUNTIME_DIR/facebook-vision/server.log`.
+- It isn't started when less than 14 GB of memory is free (it takes about 10 GB). After a failed start it isn't tried again for 5 minutes. The card says so in both cases. The server's output is in `$XDG_RUNTIME_DIR/facebook-vision/server.log`, or `~/.cache/facebook-vision/run/server.log` without that variable.
 - To stop it sooner: `pkill -f local_vision.py`.
 
 - **Order:** it's asked first. vision.mycomap.org is asked when it isn't running, is still loading its models, rejects the key, fails, or doesn't answer within 30 s. That's checked on every request, so you can start and stop it at any time.

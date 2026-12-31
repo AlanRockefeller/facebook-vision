@@ -73,9 +73,9 @@ async function setup({ stored = {}, tiles = true, geocode, react = true, local =
     runtime: {
       sendMessage: async (m) => {
         if (m.type === "inatObservation") return { ok: true, info: Inat.observationInfo(Object.assign({}, OBS, { id: Number(m.id), ofvs: [] }, obs[m.id])) };
-        if (m.type === "localUp") return { up: page.local };
+        if (m.type === "localUp") return page.slow ? new Promise((r) => page.slow.push(r)) : { up: page.local };
         if (m.type === "vision") {
-          sent.push(m.postId.split(":")[1] + (m.localOnly ? " here" : ""));
+          sent.push(m.postId.split(":")[1] + (m.localOnly && m.unasked ? " here" : ""));
           return new Promise((r) => (vision[m.postId.split(":")[1]] = r));
         }
         if (m.type === "geocode") return geocode();
@@ -232,6 +232,56 @@ test("Codex alone doesn't open the card on the next observation", async () => {
     await sleep(1500);
     assert.equal(card(), null);
     assert.deepEqual(sent, []);
+  } finally {
+    w.close();
+  }
+});
+
+test("v during a look-up, then moving on: its answer comes back with →", async () => {
+  const { w, press, at, right, answer, v, sent } = await setup({ local: true });
+  try {
+    await sleep(300);
+    await v();
+    await answer("1", HERE);
+    right();
+    await settled();
+    press("v");
+    assert.equal(at(), "2", "stays");
+    assert.equal(right(), "3");
+    await answer("2", HERE);
+    assert.deepEqual(sent.slice(0, 2), ["1", "2 here"], "not asked twice");
+    assert.equal(right(), "2");
+  } finally {
+    w.close();
+  }
+});
+
+test("whether it's running: a late reply about an earlier observation doesn't count, and it's asked again on a long stay", async () => {
+  const { w, page, at, right, v } = await setup({ local: false });
+  try {
+    await sleep(300);
+    page.slow = [];
+    right();
+    await sleep(300);
+    right();
+    await sleep(300);
+    assert.equal(page.slow.length, 2);
+    page.slow[1]({ up: true });
+    await sleep(10);
+    page.slow[0]({ up: false });
+    page.slow = null;
+    await v();
+    assert.equal(at(), "3", "stays: it's running");
+    page.local = true;
+    w.document.querySelector('a.media[href="/observations/2"]').click();
+    await sleep(1500);
+    page.local = false; // stops while you stay here
+    const real = w.Date.now;
+    w.Date.now = () => real() + 11000;
+    Object.defineProperty(w.document, "hidden", { value: false }); // jsdom's is true
+    await sleep(2600);
+    await v();
+    assert.equal(at(), "3", "skips again");
   } finally {
     w.close();
   }

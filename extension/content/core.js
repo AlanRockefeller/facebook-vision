@@ -158,7 +158,7 @@
     let visionWaiting = 0;
     let visionLine = Promise.resolve();
 
-    async function sendVision(st, notLocal, localOnly) {
+    async function sendVision(st, notLocal, localOnly, unasked) {
       st.visionRerun = false; // this request carries the place and date as they are now
       st.visionAsked = askedFor(st);
       let timer;
@@ -166,7 +166,7 @@
         return await Promise.race([
           browser.runtime.sendMessage(Object.assign({
             type: "vision", postId: st.id, photos: st.info.visionPhotos || st.info.photos, place: st.place, date: st.date,
-          }, notLocal && { notLocal }, localOnly && { localOnly })),
+          }, notLocal && { notLocal }, localOnly && { localOnly }, unasked && { unasked })),
           new Promise((res) => (timer = setTimeout(res, VISION_ANSWER, { ok: false, error: "MycoMap Vision didn't answer. Try again." }))),
         ]);
       } catch (e) {
@@ -268,13 +268,13 @@
       if (notLocal) return waits(notLocal, true);
       const run = (st.vision = { status: "running", unasked: true });
       refresh(st, "vision");
-      const r = await sendVision(st, "", true);
+      const r = await sendVision(st, "", true, true);
       if (st.vision !== run) return;
       if (run.pressed || st.visionRerun) { // Vision was pressed meanwhile, or the place changed
-        st.vision = r && r.ok && !st.visionRerun ? { status: "done", data: r.data, local: true } : idle();
+        st.vision = r && r.ok && !st.visionRerun ? { status: "done", data: r.data, local: true, unasked: !run.pressed } : idle();
         if (st.vision.status === "idle") return run.pressed ? runVision(st) : lookLocally(st);
       } else if (r && r.ok) {
-        st.vision = { status: "done", data: r.data, local: true };
+        st.vision = { status: "done", data: r.data, local: true, unasked: true };
       } else {
         return waits(r && (r.notLocal || r.error), !!(r && r.refused));
       }
@@ -414,7 +414,10 @@
 
     function rerunVisionIfShown(st) {
       if (st.vision.status === "running") st.visionRerun = true;
-      else if (st.vision.status === "done" || st.vision.status === "error") runVision(st);
+      else if (st.vision.status === "done" && st.vision.unasked) {
+        st.vision = idle(); // nobody pressed for it, so nor does this one go to the site
+        lookLocally(st);
+      } else if (st.vision.status === "done" || st.vision.status === "error") runVision(st);
     }
 
     // Counts the times the post's place was replaced by hand or by a highlight
@@ -695,7 +698,7 @@
         runCodex(st);
         return;
       }
-      if (t.unasked) t.pressed = true; // if it can't be answered here, the site is asked after all
+      if (t.unasked && t.status === "running") t.pressed = true; // if it can't be answered here, the site is asked after all
       if (t.status === "idle" || t.status === "error") ({ vision: runVision, codex: runCodex, dna: runDna })[tool](st);
     }
 

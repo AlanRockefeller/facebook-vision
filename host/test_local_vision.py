@@ -24,7 +24,7 @@ SERVER = """\
         def log_message(self, *a): pass
         def do_GET(self):
             n = int(open("answers").read()) if os.path.exists("answers") else 0
-            body = json.dumps({"preload": {"state": "ready"}, "queue": {"batches": n}}).encode()
+            body = json.dumps({"preload": {"state": "ready"}, "queue": {"batches": n, "queued_jobs": int(os.path.exists("busy"))}}).encode()
             self.send_response(200); self.end_headers(); self.wfile.write(body)
     http.server.HTTPServer(("127.0.0.1", int(os.environ["PORT"])), H).serve_forever()
     """
@@ -106,6 +106,15 @@ class LocalVisionTests(unittest.TestCase):
         self.assertFalse((self.state / "failed").exists())
         self.start()  # and again when it's next needed
         self.until(self.up)
+
+    def test_not_stopped_while_a_find_is_running(self):
+        (self.dir / "busy").touch()
+        self.start(idle=0.3)
+        self.until(self.up)
+        time.sleep(1.0)
+        self.assertTrue(self.up())
+        (self.dir / "busy").unlink()
+        self.until(lambda: not self.up())
 
     def test_one_started_by_something_else_is_left_alone(self):
         other = subprocess.Popen([sys.executable, "serve_local.py"], cwd=self.dir, env={**os.environ, "PORT": str(self.port)})
