@@ -369,7 +369,7 @@ test("Vision's per-minute limit: waits and sends again, others in line behind it
   const b = post("fb:2"), c = post("fb:3");
   core.act.clickTool(st, "vision");
   await tick();
-  vision[0].resolve(LIMITED);
+  vision[0].resolve(Object.assign({}, LIMITED, { retryIn: 1.5 })); // long enough that a slow machine still sees the wait
   await tick();
   await tick();
   assert.equal(st.vision.status, "running", "no error shown");
