@@ -3,6 +3,8 @@
 # messaging). Run once, and again if you move this folder or reinstall Codex.
 #   --firefox-only  register for Firefox and remove any Chromium registrations
 #   --uninstall     remove every registration this script writes
+#   --local-vision DIR   let the helper start the copy of Vision in DIR (serve_local.py and
+#                        its .venv) when it's needed; "none" turns that off. Changes nothing else.
 set -euo pipefail
 
 mode=all
@@ -10,7 +12,8 @@ case "${1:-}" in
   "") ;;
   --firefox-only) mode=firefox ;;
   --uninstall) mode=none ;;
-  *) echo "usage: $0 [--firefox-only | --uninstall]" >&2; exit 2 ;;
+  --local-vision) mode=vision ;;
+  *) echo "usage: $0 [--firefox-only | --uninstall | --local-vision DIR|none]" >&2; exit 2 ;;
 esac
 
 NAME=fbvision_codex
@@ -30,6 +33,36 @@ remove() { # remove "$1/$NAME.json" if it's there
   fi
 }
 
+set_config() { # set_config KEY VALUE, keeping the rest; an empty VALUE removes KEY
+  python3 -c 'import json, sys
+key, value, path = sys.argv[1:]
+try:
+    config = json.load(open(path))
+except (OSError, ValueError):
+    config = {}
+config.pop(key, None)
+if value or key == "codex":
+    config[key] = value
+json.dump(config, open(path, "w"))' "$1" "$2" "$HERE/host-config.json"
+}
+
+if [[ $mode == vision ]]; then
+  dir="${2:-}"
+  if [[ $dir == none ]]; then
+    set_config local_vision ""
+    echo "The helper no longer starts a Vision on this computer."
+    exit 0
+  fi
+  if [[ -z $dir || ! -f $dir/serve_local.py || ! -x $dir/.venv/bin/python ]]; then
+    echo "$0: '$dir' has no serve_local.py with a .venv" >&2
+    exit 1
+  fi
+  dir="$(cd -- "$dir" && pwd)"
+  set_config local_vision "$dir"
+  echo "The helper starts the Vision in $dir when it's needed."
+  exit 0
+fi
+
 if [[ $mode == none ]]; then
   for dir in "${FIREFOX_DIRS[@]}"; do remove "$dir"; done
   for b in "${CHROME_BROWSERS[@]}"; do remove "$config/$b/NativeMessagingHosts"; done
@@ -44,8 +77,7 @@ codex_path="$(command -v codex || true)"
 if [[ -z $codex_path ]]; then
   echo "warning: codex isn't on PATH; the helper will look in the usual places" >&2
 fi
-python3 -c 'import json,sys; json.dump({"codex": sys.argv[1]}, open(sys.argv[2], "w"))' \
-  "$codex_path" "$HERE/host-config.json"
+set_config codex "$codex_path"
 
 manifest=$(python3 -c 'import json,sys; print(json.dumps({
   "name": sys.argv[1],

@@ -17,14 +17,15 @@ const ANSWER = JSON.parse(fs.readFileSync(path.join(__dirname, "data/vision-answ
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const FIRST = ["1", "2", "3", "4"];
 
-async function setup({ stored = {}, tiles = true, geocode, react = true } = {}) {
+async function setup({ stored = {}, tiles = true, geocode, react = true, local = false, obs = {} } = {}) {
   const html = fs.readFileSync(path.join(__dirname, "data/inat-identify.html"), "utf8").replaceAll("1234567", "1");
   const w = new JSDOM(html, { url: "https://www.inaturalist.org/observations/identify", runScripts: "outside-only" }).window;
   const doc = w.document;
   const listeners = [];
   const vision = {}; // obs id -> resolve
   let IDS = FIRST;
-  const page = { at: 0, draft: "", finished: false, tabs: 0 };
+  const page = { at: 0, draft: "", finished: false, tabs: 0, local };
+  const sent = [];
   const show = () => { for (const a of doc.querySelectorAll('.ObservationModal a[href^="/observations/"]')) a.setAttribute("href", "/observations/" + (page.gone || IDS[page.at])); };
   const step = (d) => {
     page.draft = "";
@@ -71,8 +72,12 @@ async function setup({ stored = {}, tiles = true, geocode, react = true } = {}) 
     storage: { local: { get: async () => stored, set: async () => {} }, onChanged: { addListener: (f) => listeners.push(f) } },
     runtime: {
       sendMessage: async (m) => {
-        if (m.type === "inatObservation") return { ok: true, info: Inat.observationInfo(Object.assign({}, OBS, { id: Number(m.id), ofvs: [] })) };
-        if (m.type === "vision") return new Promise((r) => (vision[m.postId.split(":")[1]] = r));
+        if (m.type === "inatObservation") return { ok: true, info: Inat.observationInfo(Object.assign({}, OBS, { id: Number(m.id), ofvs: [] }, obs[m.id])) };
+        if (m.type === "localUp") return { up: page.local };
+        if (m.type === "vision") {
+          sent.push(m.postId.split(":")[1] + (m.localOnly ? " here" : ""));
+          return new Promise((r) => (vision[m.postId.split(":")[1]] = r));
+        }
         if (m.type === "geocode") return geocode();
         return undefined;
       },
@@ -93,7 +98,7 @@ async function setup({ stored = {}, tiles = true, geocode, react = true } = {}) 
   const card = () => { const c = doc.querySelector("fbv-card"); return c && cardRoot(c).textContent; };
   const note = () => { const b = doc.querySelector("fbv-bar"); return b ? b.shadowRoot.querySelector(".barnote").textContent : null; };
   const setting = (on) => { for (const f of listeners) f({ skipAhead: { newValue: on } }, "local"); };
-  return { w, doc, page, vision, press, at, right, answer, v, card, note, setting, results };
+  return { w, doc, page, vision, sent, press, at, right, answer, v, card, note, setting, results };
 }
 
 test("v skips ahead; the answer comes back with the next →, then → goes on from there", async () => {

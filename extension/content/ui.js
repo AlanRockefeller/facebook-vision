@@ -583,7 +583,7 @@
         t.status === "running" ? h("span", { class: "spin" }) :
           h("button", { class: "b", onclick: () => act.runVision(st) }, runLabel)));
       if (t.status === "idle") {
-        sec.append(h("div", { class: "muted" }, "Not run yet."));
+        sec.append(h("div", { class: "muted" }, t.note || "Not run yet."));
         return;
       }
       if (t.status === "running") {
