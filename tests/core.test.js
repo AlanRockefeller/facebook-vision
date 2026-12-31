@@ -502,6 +502,7 @@ test("the card says which Vision answered, and why it wasn't the one here", asyn
   assert.match(text(), /Answered on this computer/);
   core.act.runVision(st);
   await tick();
+  assert.match(text(), /previous one[^]*Answered on this computer/, "the dimmed answer keeps its source");
   vision[1].resolve({ ok: true, data: ANSWER, notLocal: "1 has DNA data" });
   await tick();
   assert.match(text(), /Answered by vision\.mycomap\.org\. Not on this computer: 1 has DNA data\./);
@@ -510,4 +511,15 @@ test("the card says which Vision answered, and why it wasn't the one here", asyn
   vision[2].resolve({ ok: true, data: ANSWER });
   await tick();
   assert.doesNotMatch(text(), /Answered/, "no local Vision set up: nothing to say");
+});
+
+test("a post re-read while it waits in line: a new mention of sequencing counts", async () => {
+  const { core, st, vision } = setup();
+  core.act.runVision(st);
+  await tick();
+  assert.equal(vision[0].msg.notLocal, undefined);
+  st.info.text = "Will be sequenced";
+  vision[0].resolve({ ok: false, error: "too many", retryIn: 0.01, limited: true });
+  while (vision.length < 2) await new Promise((r) => setTimeout(r, 50));
+  assert.match(vision[1].msg.notLocal, /may be sequenced/);
 });

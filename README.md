@@ -58,12 +58,12 @@ The read-only sandbox alone isn't enough: it still lets commands read any file o
 
 ## Vision on this computer
 
-If you run a copy of Vision's API v1 at `http://127.0.0.1:8020/api`, paste its key in the settings (**Key of a Vision on this computer**) and press **Test**. The extension doesn't start it.
+If you run a copy of Vision's API v1 at `http://127.0.0.1:8020/api`, paste its key in the settings (**Key of a Vision on this computer**) and press **Save**. **Test** checks the key but doesn't save it. The extension doesn't start it.
 
 - **Order:** it's asked first. vision.mycomap.org is asked when it isn't running, is still loading its models, rejects the key, fails, or doesn't answer within 30 s. That's checked on every request, so you can start and stop it at any time.
 - **Which finds may run locally:** MycoMap needs to know which finds Vision was asked about before their DNA records were validated. So finds with a DNA barcode, or that may be sequenced, always go to vision.mycomap.org:
-  - **iNaturalist:** the extension sends an observation to the site if it has a `DNA Barcode ITS` field, or its notes or comments mention DNA, sequencing, a voucher or the like. The rest go to the local server with the observation's number (`client_ref=inat:<id>`), and that server must check the observation and refuse with HTTP 409 and code `not_local` if it has DNA data or may be sequenced. The extension relies on that check, so don't use a server without it.
-  - **Facebook:** a post goes to the site if its text or visible comments mention any of those, or link to an iNaturalist or Mushroom Observer observation. Text behind "See more" isn't read. Other posts run locally.
+  - **iNaturalist:** the extension sends an observation to the site if it has a `DNA Barcode ITS` field, or its notes, comments or ID remarks mention DNA, sequencing, a voucher or the like. The rest go to the local server with the observation's number (`client_ref=inat:<id>`), and that server must check the observation and refuse with HTTP 409 and code `not_local` if it has DNA data or may be sequenced. The extension relies on that check, so don't use a server without it.
+  - **Facebook:** a post goes to the site if its text or visible comments mention any of those, or if any link in the post or its visible comments (link previews included) goes to an iNaturalist or Mushroom Observer observation or to MycoMap. Text behind "See more" isn't read. Other posts run locally.
 - **The card** says which one answered, and if it was the site, why.
 - **Limits:** the site's allowance and its 20 photos a minute don't apply to local answers. A find the local copy can take doesn't wait in the site's line.
 

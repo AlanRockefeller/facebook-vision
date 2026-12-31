@@ -167,10 +167,14 @@
         run.waiting = waiting;
         refresh(st, "vision");
       };
-      let notLocal = FBVVision.notLocal(st.info); // always sent: a Facebook post is checked nowhere else
+      let refused = ""; // why the Vision here didn't answer this run
+      // Read anew for each request, since the post may be re-read while this waits.
+      // Always sent: a Facebook post is checked nowhere else.
+      const siteOnly = () => refused || FBVVision.notLocal(st.info);
       const send = async (localOnly) => {
         st.visionRerun = false; // this request carries the place and date as they are now
         st.visionAsked = askedFor(st);
+        const notLocal = siteOnly();
         let timer;
         try {
           return await Promise.race([
@@ -188,11 +192,11 @@
       try {
         // The line and the wait are the site's. The Vision on this computer has
         // neither, so a find it may take doesn't stand in them.
-        if (prefs.local && !notLocal && (visionWaiting || Date.now() < visionHold)) {
+        if (prefs.local && !siteOnly() && (visionWaiting || Date.now() < visionHold)) {
           const r = await send(true);
           if (st.vision !== run) return null;
           if (r && r.ok) return r;
-          notLocal = (r && r.notLocal) || "";
+          refused = (r && r.notLocal) || "";
         }
         for (;;) {
           if (!leave && (visionWaiting || Date.now() < visionHold)) {
@@ -215,7 +219,7 @@
           if (st.vision !== run) return null;
           say("");
           const r = await send(false);
-          if (r && r.notLocal) notLocal = r.notLocal; // known now: the next try goes straight to the site
+          if (r && r.notLocal) refused = r.notLocal; // known now: the next try goes straight to the site
           // Its wait is rounded, so allow a little more.
           const again = r && !r.ok && r.retryIn > 0;
           if (again) {
@@ -235,7 +239,8 @@
 
     async function runVision(st) {
       if (st.vision.status === "running") return;
-      st.vision = { status: "running", data: st.vision.data };
+      const { data, local, notLocal } = st.vision; // the last answer stays shown, with which Vision gave it
+      st.vision = { status: "running", data, local, notLocal };
       const run = st.vision;
       refresh(st, "vision");
       await reload(st, false);

@@ -135,3 +135,23 @@ test("the post's own permalink wins over a post linked in its text", () => {
     <img src="https://scontent.xx.fbcdn.net/v/p_n.jpg" width="400" height="300">`);
   assert.equal(Dom.postInfo(bare.unit, bare.loc, bare.doc).postId, "999");
 });
+
+test("links out: previews and comments too, through Facebook's redirect, and not Facebook's own", () => {
+  const inat = "https://www.inaturalist.org/observations/123";
+  const { document: doc, location: loc } = new JSDOM(`<div role="article" id="u">
+    <div data-ad-comet-preview="message"><a href="https://l.facebook.com/l.php?u=${encodeURIComponent(inat + "?fbclid=x")}&h=AT0">My observation</a></div>
+    <a href="/groups/1/posts/2/">2h</a><a href="https://www.facebook.com/someone">Someone</a><a href="#">x</a><a href="https://l.facebook.com/l.php">broken</a>
+    <div role="article" aria-label="Comment by Sam"><a href="https://mushroomobserver.org/55">this one</a></div></div>`, { url: "https://www.facebook.com/groups/1/" }).window;
+  const info = Dom.postInfo(doc.getElementById("u"), loc, doc);
+  assert.deepEqual(info.routeText.filter((t) => /^http/.test(t)), [inat, "https://mushroomobserver.org/55"]);
+  const { notLocal } = require("../extension/lib/vision-view.js");
+  assert.match(notLocal(info), /links to an observation/);
+});
+
+test("every visible comment counts for where Vision runs, though Codex gets ten", () => {
+  const said = (t) => `<div role="article" aria-label="Comment by Sam"><div dir="auto">${t}</div></div>`;
+  const { document: doc, location: loc } = new JSDOM(`<div role="article" id="u">${said("Nice").repeat(10)}${said("Will be sequenced")}</div>`, { url: "https://www.facebook.com/groups/1/" }).window;
+  const info = Dom.postInfo(doc.getElementById("u"), loc, doc);
+  assert.equal(info.comments.length, 10);
+  assert.match(require("../extension/lib/vision-view.js").notLocal(info), /may be sequenced/);
+});

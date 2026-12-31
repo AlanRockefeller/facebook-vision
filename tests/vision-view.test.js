@@ -48,6 +48,9 @@ test("notLocal: DNA data, or talk of sequencing, keeps a find off the Vision on 
   }
   assert.match(fb("https://www.inaturalist.org/observations/123"), /links to an observation/);
   assert.match(fb("see mushroomobserver.org/123"), /links to an observation/);
+  assert.match(notLocal({ text: "My find", routeText: ["https://www.inaturalist.org/observations/123"] }), /links to an observation/);
+  assert.match(notLocal({ text: "My find", routeText: ["https://mycomap.org/sequences/9"] }), /may be sequenced/);
+  assert.equal(notLocal({ text: "My find", routeText: ["https://example.org/mushrooms"] }), "");
   assert.equal(notLocal({ site: "inat", text: "same as inaturalist.org/observations/123" }), "", "another observation, not this one");
   assert.match(notLocal({ site: "inat", text: "", barcodes: [{ bases: "ACGT" }] }), /DNA barcode/);
 });

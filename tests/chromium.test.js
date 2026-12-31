@@ -305,6 +305,21 @@ test("Vision on this computer is asked first; the site when it's off, loading, f
   await site([ready, slow], "health,local,site", /in time/);
   await site([ready, yes, { notLocal: "it has a DNA barcode" }], "site", /DNA barcode/);
 
+  // A server that hangs is given up at these deadlines.
+  const waits = [];
+  const hang = () => new Promise((_, reject) => waits.at(-1).reject = reject);
+  const real = ctx.AbortSignal;
+  ctx.AbortSignal = { timeout: (ms) => {
+    const w = { ms };
+    waits.push(w);
+    setTimeout(() => w.reject && w.reject(Object.assign(new Error(), { name: "TimeoutError" })), 0);
+    return w;
+  } };
+  await site([hang], "health,site", /in time/);
+  await site([ready, hang], "health,local,site", /in time/);
+  assert.deepEqual(waits.map((w) => w.ms), [2000, 2000, 30000]);
+  ctx.AbortSignal = real;
+
   assert.deepEqual(await run(down, yes, { localOnly: true }), ["health", { ok: false, notLocal: "it isn't running" }]);
   assert.deepEqual(await run(ready, yes, { localOnly: true, notLocal: "it has a DNA barcode" }), ["", { ok: false, notLocal: "it has a DNA barcode" }]);
 

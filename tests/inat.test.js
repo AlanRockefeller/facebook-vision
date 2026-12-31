@@ -89,3 +89,15 @@ test("the finest taxon that holds them all, and how it's written", () => {
   assert.equal(Inat.taxonMatch(both, "Mycena", "genus").id, 1);
   assert.equal(Inat.taxonMatch(both, "Mycena"), null);
 });
+
+test("what decides where Vision runs: every comment and ID remark, whole", () => {
+  const { notLocal } = require("../extension/lib/vision-view.js");
+  const o = Object.assign(obs(), { description: "", ofvs: [], comments: [], identifications: [] });
+  const why = (more) => notLocal(Inat.observationInfo(Object.assign({}, o, more)));
+  assert.equal(why({}), "");
+  const nice = Array(10).fill({ body: "Nice" });
+  assert.match(why({ comments: [...nice, { body: "Will be sequenced" }] }), /may be sequenced/, "the eleventh");
+  assert.match(why({ comments: [{ body: "x ".repeat(300) + "voucher" }] }), /may be sequenced/, "beyond what the card keeps");
+  assert.match(why({ identifications: [{ body: "DNA says so", taxon: { name: "Russula", rank: "genus" } }] }), /may be sequenced/);
+  assert.equal(why({ comments: [{ body: "DNA", hidden: true }] }), "");
+});

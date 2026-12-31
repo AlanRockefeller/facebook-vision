@@ -405,6 +405,8 @@
       place,
       activity: activityOf(obs),
       barcodes: barcodesOf(obs),
+      // Every comment and ID remark, whole: see FBVVision.notLocal.
+      routeText: [...(obs.comments || []), ...(obs.identifications || [])].map((c) => (c && !c.hidden && c.body) || "").filter(Boolean),
       blastPage: blastPageOf(obs),
       codexExtra: {
         source: "inaturalist",
