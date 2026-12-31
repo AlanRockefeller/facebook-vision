@@ -504,7 +504,15 @@ def selftest(argv: list[str]) -> int:
     return 0
 
 
+def main(argv: list[str]) -> None:
+    if argv and argv[0] == "--selftest":
+        sys.exit(selftest(argv[1:]))
+    code = serve(sys.stdin.buffer, sys.stdout.buffer)
+    # The thread watching stdin may still be blocked in a read, holding stdin's lock.
+    # A normal exit would wait for that lock, then abort (SIGABRT and a core dump).
+    # serve() has already flushed its replies, stopped Codex and removed the photos.
+    os._exit(code)
+
+
 if __name__ == "__main__":
-    if len(sys.argv) > 1 and sys.argv[1] == "--selftest":
-        sys.exit(selftest(sys.argv[2:]))
-    sys.exit(serve(sys.stdin.buffer, sys.stdout.buffer))
+    main(sys.argv[1:])

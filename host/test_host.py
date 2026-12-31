@@ -248,6 +248,36 @@ class HostTests(unittest.TestCase):
         self.assertEqual(reply["type"], "error")
         self.assertIn("exit 3", reply["message"])
 
+    def test_exits_cleanly_with_stdin_still_open(self):
+        # The browser keeps stdin open after the answer, so the thread watching it
+        # is still blocked in a read when the helper exits: that must not abort it.
+        for exit_code, kind in ((0, "result"), (3, "error")):
+            with self.subTest(kind=kind):
+                fake = FakeCodex(exit_code=exit_code)
+                script = textwrap.dedent(f"""\
+                    import sys
+                    sys.path.insert(0, {str(Path(host.__file__).parent)!r})
+                    import fbvision_host as host
+                    host.find_codex = lambda env: {str(fake.path)!r}
+                    host.main([])
+                    """)
+                with tempfile.TemporaryFile() as err:
+                    proc = subprocess.Popen([sys.executable, "-c", script], stdin=subprocess.PIPE,
+                                            stdout=subprocess.PIPE, stderr=err)
+                    try:
+                        proc.stdin.write(frame({"type": "identify", "photos": [PHOTO], "context": {}}))
+                        proc.stdin.flush()  # and left open
+                        code = proc.wait(30)
+                        replies = unframe(proc.stdout.read())
+                    finally:
+                        proc.kill()
+                        proc.wait()
+                        proc.stdin.close()
+                        proc.stdout.close()
+                    err.seek(0)
+                    self.assertEqual(code, 1 if exit_code else 0, err.read().decode())
+                self.assertEqual(replies[-1]["type"], kind)
+
     def test_inat_prompt_uses_observation_context(self):
         prompt = host.build_prompt({
             "source": "inaturalist", "post_text": "Under tanoak", "post_date": "2026-11-28",
