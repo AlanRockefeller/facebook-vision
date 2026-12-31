@@ -117,15 +117,19 @@ async function readError(r) {
 
 // Why the Vision on this computer can't be asked now, or "" when it's ready. Asked
 // before each request: a refused connection fails at once, and while its models load
-// (about 30 s) a request would hang.
-async function localOff() {
+// (about 30 s) a request would hang. When it isn't running, the helper starts it if it's
+// set up to, and the site answers meanwhile.
+async function localOff(start = true) {
   try {
     const r = await fetch(LOCAL + "/health", { credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(2000) });
     const state = r.ok ? ((await r.json()).preload || {}).state : "";
     if (state === "ready") return "";
     return state === "loading" ? "it's still loading" : "it isn't ready";
   } catch (e) {
-    return e && e.name === "TimeoutError" ? "it didn't answer in time" : "it isn't running";
+    if (e && e.name === "TimeoutError") return "it didn't answer in time";
+    if (!start) return "it isn't running";
+    const r = await askHelper({ type: "vision_start" });
+    return (r.ok && r.data.why) || "it isn't running";
   }
 }
 
@@ -139,7 +143,7 @@ async function identifyLocal(form, key) {
     if (r.status === 401) return { why: "it rejected its key; check it in the settings" };
     const body = await r.json().catch(() => null);
     // The server's own check of an iNaturalist observation for DNA data.
-    if (body && body.code === "not_local") return { why: String(body.detail || "it doesn't take this one").replace(/: ask vision\.mycomap\.org instead$/, "") };
+    if (body && body.code === "not_local") return { refused: true, why: String(body.detail || "it doesn't take this one").replace(/: ask vision\.mycomap\.org instead$/, "") };
     return { why: `it couldn't do this one (HTTP ${r.status})` };
   } catch (e) {
     return { why: e && e.name === "TimeoutError" ? "it didn't answer in time" : "it stopped answering" };
@@ -148,14 +152,15 @@ async function identifyLocal(form, key) {
 
 // Asks the Vision on this computer when its key is set, and vision.mycomap.org when
 // that isn't running, fails or may not take this find. notLocal: a reason already known.
-// localOnly: don't go on to the site (it's in a wait). The reply's notLocal says why it
+// localOnly: don't go on to the site (it's in a wait, or nobody pressed). unasked:
+// nobody pressed, so don't start the one here either. The reply's notLocal says why it
 // wasn't answered here; it's absent when no local Vision is set up.
-async function identifyVision({ postId, photos, place, date, notLocal, localOnly }) {
+async function identifyVision({ postId, photos, place, date, notLocal, localOnly, unasked }) {
   const s = await settings();
   const urls = (photos || []).slice(0, 10);
   if (!urls.length) return { ok: false, error: "This post has no photos to send." };
   let why;
-  if (s.visionLocalKey) why = notLocal || (await localOff());
+  if (s.visionLocalKey) why = notLocal || (await localOff(!unasked));
   const tryLocal = why === "";
   if (!tryLocal) {
     if (localOnly) return { ok: false, notLocal: why };
@@ -176,7 +181,7 @@ async function identifyVision({ postId, photos, place, date, notLocal, localOnly
     const local = await identifyLocal(form, s.visionLocalKey);
     if (local.data) return { ok: true, data: local.data, local: true };
     why = local.why;
-    if (localOnly) return { ok: false, notLocal: why };
+    if (localOnly) return { ok: false, notLocal: why, refused: local.refused };
     if (!s.visionKey) return noSiteKey(why);
   }
   const r = await visionFetch("/identify", { method: "POST", body: form }, s.visionKey);
@@ -201,8 +206,14 @@ async function visionUsage(key) {
   return { ok: true, data: await r.json() };
 }
 
-async function localUsage(key) {
-  const off = await localOff();
+// Is the Vision on this computer set up, running, and taking its key? Starts nothing.
+async function localUp() {
+  const { visionLocalKey } = await settings();
+  return { up: !!visionLocalKey && (await localUsage(visionLocalKey, false)).ok };
+}
+
+async function localUsage(key, start = true) {
+  const off = await localOff(start);
   if (off) return { ok: false, error: `The Vision on this computer can't be used now: ${off}.` };
   const r = await fetch(LOCAL + "/v1/usage", { credentials: "omit", headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(5000) });
   return r.ok ? { ok: true } : { ok: false, error: r.status === 401 ? "It rejected this key." : `It refused the request (HTTP ${r.status}).` };
@@ -418,10 +429,10 @@ browser.runtime.onConnect.addListener((tab) => {
   });
 });
 
-// ------------------------------------------------------------------ DNA barcodes (native helper)
+// ------------------------------------------------------------------ one-answer helper requests
 
 // One question, one answer from the helper: { ok, data } or { ok: false, error, setup }.
-async function askBarcodes(message) {
+async function askHelper(message) {
   let r;
   try {
     r = await browser.runtime.sendNativeMessage(HOST_NAME, message);
@@ -452,14 +463,16 @@ function handleMessage(msg, sender) {
       return visionUsage(msg.key).catch((e) => ({ ok: false, error: e.message || String(e) }));
     case "localUsage":
       return localUsage(msg.key).catch((e) => ({ ok: false, error: e.message || String(e) }));
+    case "localUp":
+      return localUp().catch(() => ({ up: false }));
     case "helperPing":
       return browser.runtime.sendNativeMessage(HOST_NAME, { type: "ping" })
         .then((r) => ({ ok: true, data: r }))
         .catch((e) => ({ ok: false, error: helperError(e) }));
     case "barcode":
-      return askBarcodes({ type: "barcode", sequence: String(msg.sequence || ""), observation: String(msg.observation || "") });
+      return askHelper({ type: "barcode", sequence: String(msg.sequence || ""), observation: String(msg.observation || "") });
     case "barcodeUpdate":
-      return askBarcodes({ type: "barcode_update" });
+      return askHelper({ type: "barcode_update" });
     case "openOptions":
       return browser.runtime.openOptionsPage();
     default:

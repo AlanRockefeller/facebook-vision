@@ -320,6 +320,21 @@ test("Vision on this computer is asked first; the site when it's off, loading, f
   assert.deepEqual(waits.map((w) => w.ms), [2000, 2000, 30000]);
   ctx.AbortSignal = real;
 
+  // Not running: the helper is asked to start it, for finds that may run here only.
+  const sent = [];
+  let helper = async () => ({ type: "vision_start", data: { why: "it's starting up" } });
+  ctx.chrome.runtime.sendNativeMessage = (name, m) => { sent.push(m.type); return helper(); };
+  await site([down], "health,site", /^it's starting up$/);
+  await site([ready, yes, { notLocal: "it has a DNA barcode" }], "site", /DNA barcode/);
+  await site([slow], "health,site", /in time/);
+  assert.deepEqual(sent, ["vision_start"]);
+  health = down;
+  assert.equal((await ctx.localUp()).up, false);
+  assert.deepEqual(await run(down, yes, { localOnly: true, unasked: true }), ["health", { ok: false, notLocal: "it isn't running" }]);
+  assert.deepEqual(sent, ["vision_start"], "neither looking nor a look-up nobody pressed for starts it");
+  helper = async () => ({ type: "error", message: "Unknown request 'vision_start'." }); // an older helper
+  await site([down], "health,site", /^it isn't running$/);
+
   assert.deepEqual(await run(down, yes, { localOnly: true }), ["health", { ok: false, notLocal: "it isn't running" }]);
   assert.deepEqual(await run(ready, yes, { localOnly: true, notLocal: "it has a DNA barcode" }), ["", { ok: false, notLocal: "it has a DNA barcode" }]);
 

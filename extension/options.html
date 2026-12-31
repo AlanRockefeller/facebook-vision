@@ -29,7 +29,7 @@
 <label for="localKey">Key of a Vision on this computer (optional)</label>
 <input type="password" id="localKey" autocomplete="off">
 <div><button id="saveLocal">Save</button><button id="testLocal">Test</button> <span id="localStatus" class="muted"></span></div>
-<p class="muted">For a copy of Vision's API running at 127.0.0.1:8020. With its key here it's asked first, and vision.mycomap.org only when it isn't running or can't answer. Finds that have DNA data or may be sequenced always go to vision.mycomap.org. Clear the box and save to stop using it.</p>
+<p class="muted">For a copy of Vision's API running at 127.0.0.1:8020. With its key here it's asked first, and vision.mycomap.org only when it isn't running or can't answer. Finds that have DNA data or may be sequenced always go to vision.mycomap.org. Clear the box and save to stop using it. To have the helper start and stop it, run <code>host/install-host.sh --local-vision</code> with its folder.</p>
 
 <h2>Codex</h2>
 <div><span id="helper" class="muted">Checking the helper…</span> <button id="recheck">Check again</button></div>
@@ -44,7 +44,9 @@
 
 <h2>iNaturalist Identify</h2>
 <label><input type="checkbox" id="skipAhead"> Skip to the next observation when Vision or Codex starts</label>
-<p class="muted">Once there's an answer, the next → opens that observation again.</p>
+<p class="muted">Once there's an answer, the next → opens that observation again. When Vision is running on this computer it answers in a moment, so pressing it stays on the observation.</p>
+<label><input type="checkbox" id="lookAlong"> With the card open, look up each observation I move to, if Vision is running on this computer</label>
+<p class="muted">Never asks vision.mycomap.org by itself. Close the card with × to stop.</p>
 
 <h2>Saved places</h2>
 <ul id="saved"></ul>

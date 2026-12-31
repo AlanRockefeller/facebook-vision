@@ -523,3 +523,47 @@ test("a post re-read while it waits in line: a new mention of sequencing counts"
   while (vision.length < 2) await new Promise((r) => setTimeout(r, 50));
   assert.match(vision[1].msg.notLocal, /may be sequenced/);
 });
+
+test("an answer nobody pressed for is asked again here only; one you pressed for may go to the site", async () => {
+  const { core, st, vision } = setup();
+  core.lookLocally(st);
+  await tick();
+  vision[0].resolve({ ok: true, data: ANSWER, local: true });
+  await tick();
+  await core.act.setPlace(st, { label: "Marin", lat: 38, lng: -122.6 });
+  await tick();
+  assert.deepEqual([vision[1].msg.localOnly, vision[1].msg.unasked, vision[1].msg.place.label], [true, true, "Marin"]);
+  vision[1].resolve({ ok: false, notLocal: "it isn't running" });
+  await tick();
+  assert.equal(st.vision.status, "idle");
+  assert.match(st.vision.note, /Not looked up by itself: it isn't running/);
+  core.act.runVision(st);
+  await tick();
+  vision[2].resolve({ ok: true, data: ANSWER });
+  await tick();
+  await core.act.clearPlace(st);
+  await tick();
+  assert.equal(vision[3].msg.localOnly, undefined);
+});
+
+test("a look-up nobody pressed for reads the post again first: a find marked for sequencing since isn't asked", async () => {
+  let add = "";
+  const { core, st, vision, post } = setup({ reload: async (s) => { s.info = Object.assign({}, s.info, { text: add, photos: ["https://scontent.fbcdn.net/new.jpg"] }); } });
+  core.lookLocally(st);
+  await tick();
+  assert.deepEqual(Array.from(vision[0].msg.photos), ["https://scontent.fbcdn.net/new.jpg"]);
+  add = "Will be sequenced";
+  const later = post("fb:2");
+  core.lookLocally(later);
+  await tick();
+  assert.equal(vision.length, 1);
+  assert.match(later.vision.note, /Not looked up by itself: its text[^]*sequenced/);
+  const pressed = post("fb:3");
+  core.lookLocally(pressed);
+  core.act.clickTool(pressed, "vision"); // pressed while it's being read
+  await tick();
+  await tick();
+  assert.equal(vision.length, 2);
+  assert.equal(vision[1].msg.localOnly, undefined, "goes to the site");
+  assert.match(vision[1].msg.notLocal, /sequenced/);
+});

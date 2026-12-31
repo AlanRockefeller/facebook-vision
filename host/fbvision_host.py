@@ -10,8 +10,10 @@ In:  {"type": "ping"}
      {"type": "cancel"}
      {"type": "barcode", "sequence": "ACGT...", "observation": "inat:123"}   see barcodes.py
      {"type": "barcode_update"}
+     {"type": "vision_start"}                     see local_vision.py
 Out: {"type": "pong", ...}
      {"type": "barcode", "data": {...}}, {"type": "barcode_updated", "data": {...}}
+     {"type": "vision_start", "data": {"why": "it's starting up"}}
      {"type": "status", "elapsed": seconds}       every few seconds while Codex runs
      {"type": "result", "data": {...}}
      {"type": "error", "message": "..."}
@@ -456,6 +458,11 @@ def serve(stdin, stdout) -> int:
         import barcodes  # here, so a Codex run never depends on it
 
         send(barcodes.answer(first))
+        return 0
+    if kind == "vision_start":
+        import local_vision
+
+        send({"type": "vision_start", "data": local_vision.start(load_config().get("local_vision"))})
         return 0
     if kind != "identify":
         send({"type": "error", "message": f"Unknown request {kind!r}."})

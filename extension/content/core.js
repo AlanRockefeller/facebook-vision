@@ -158,6 +158,24 @@
     let visionWaiting = 0;
     let visionLine = Promise.resolve();
 
+    async function sendVision(st, notLocal, localOnly, unasked) {
+      st.visionRerun = false; // this request carries the place and date as they are now
+      st.visionAsked = askedFor(st);
+      let timer;
+      try {
+        return await Promise.race([
+          browser.runtime.sendMessage(Object.assign({
+            type: "vision", postId: st.id, photos: st.info.visionPhotos || st.info.photos, place: st.place, date: st.date,
+          }, notLocal && { notLocal }, localOnly && { localOnly }, unasked && { unasked })),
+          new Promise((res) => (timer = setTimeout(res, VISION_ANSWER, { ok: false, error: "MycoMap Vision didn't answer. Try again." }))),
+        ]);
+      } catch (e) {
+        return { ok: false, error: e.message || String(e) };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
     // Vision's reply, or null when the run was replaced meanwhile.
     async function askVision(st, run) {
       let leave = null; // set while in line
@@ -171,29 +189,11 @@
       // Read anew for each request, since the post may be re-read while this waits.
       // Always sent: a Facebook post is checked nowhere else.
       const siteOnly = () => refused || FBVVision.notLocal(st.info);
-      const send = async (localOnly) => {
-        st.visionRerun = false; // this request carries the place and date as they are now
-        st.visionAsked = askedFor(st);
-        const notLocal = siteOnly();
-        let timer;
-        try {
-          return await Promise.race([
-            browser.runtime.sendMessage(Object.assign({
-              type: "vision", postId: st.id, photos: st.info.visionPhotos || st.info.photos, place: st.place, date: st.date,
-            }, notLocal && { notLocal }, localOnly && { localOnly })),
-            new Promise((res) => (timer = setTimeout(res, VISION_ANSWER, { ok: false, error: "MycoMap Vision didn't answer. Try again." }))),
-          ]);
-        } catch (e) {
-          return { ok: false, error: e.message || String(e) };
-        } finally {
-          clearTimeout(timer);
-        }
-      };
       try {
         // The line and the wait are the site's. The Vision on this computer has
         // neither, so a find it may take doesn't stand in them.
         if (prefs.local && !siteOnly() && (visionWaiting || Date.now() < visionHold)) {
-          const r = await send(true);
+          const r = await sendVision(st, siteOnly(), true);
           if (st.vision !== run) return null;
           if (r && r.ok) return r;
           refused = (r && r.notLocal) || "";
@@ -218,7 +218,7 @@
           }
           if (st.vision !== run) return null;
           say("");
-          const r = await send(false);
+          const r = await sendVision(st, siteOnly(), false);
           if (r && r.notLocal) refused = r.notLocal; // known now: the next try goes straight to the site
           // Its wait is rounded, so allow a little more.
           const again = r && !r.ok && r.retryIn > 0;
@@ -253,6 +253,38 @@
       // The place or date changed while this request was out: its answer is for the
       // old ones, so ask again (same client_ref, so it isn't charged twice).
       if (st.visionRerun) return runVision(st);
+      refresh(st, "vision");
+    }
+
+    // A look nobody pressed for (Identify, with the card left open): only the Vision on
+    // this computer is asked. What it may not or can't answer waits for a press.
+    async function lookLocally(st) {
+      if (st.vision.status !== "idle") return;
+      const waits = (why, refused) => {
+        st.vision = Object.assign(idle(), { refused, note: `Not looked up by itself: ${why || "the Vision on this computer didn't answer"}. Run asks vision.mycomap.org.` });
+        refresh(st, "vision");
+      };
+      const run = (st.vision = { status: "running", unasked: true });
+      refresh(st, "vision");
+      await reload(st, false); // it may have been read long ago, and marked for sequencing since
+      if (st.vision !== run) return;
+      refresh(st, "meta");
+      const notLocal = FBVVision.notLocal(st.info);
+      if (notLocal && run.pressed) {
+        st.vision = idle();
+        return runVision(st);
+      }
+      if (notLocal) return waits(notLocal, true);
+      const r = await sendVision(st, "", true, true);
+      if (st.vision !== run) return;
+      if (run.pressed || st.visionRerun) { // Vision was pressed meanwhile, or the place changed
+        st.vision = r && r.ok && !st.visionRerun ? { status: "done", data: r.data, local: true, unasked: !run.pressed } : idle();
+        if (st.vision.status === "idle") return run.pressed ? runVision(st) : lookLocally(st);
+      } else if (r && r.ok) {
+        st.vision = { status: "done", data: r.data, local: true, unasked: true };
+      } else {
+        return waits(r && (r.notLocal || r.error), !!(r && r.refused));
+      }
       refresh(st, "vision");
     }
 
@@ -389,7 +421,10 @@
 
     function rerunVisionIfShown(st) {
       if (st.vision.status === "running") st.visionRerun = true;
-      else if (st.vision.status === "done" || st.vision.status === "error") runVision(st);
+      else if (st.vision.status === "done" && st.vision.unasked) {
+        st.vision = idle(); // nobody pressed for it, so nor does this one go to the site
+        lookLocally(st);
+      } else if (st.vision.status === "done" || st.vision.status === "error") runVision(st);
     }
 
     // Counts the times the post's place was replaced by hand or by a highlight
@@ -670,6 +705,7 @@
         runCodex(st);
         return;
       }
+      if (t.unasked && t.status === "running") t.pressed = true; // if it can't be answered here, the site is asked after all
       if (t.status === "idle" || t.status === "error") ({ vision: runVision, codex: runCodex, dna: runDna })[tool](st);
     }
 
@@ -697,7 +733,7 @@
 
     const hideCard = () => card && card.hide();
 
-    return { posts, act, refresh, newState, showCard, hideCard, cardState };
+    return { posts, act, refresh, newState, showCard, hideCard, cardState, lookLocally };
   }
 
   function today() {

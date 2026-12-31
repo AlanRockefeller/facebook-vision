@@ -47,6 +47,7 @@ async function open(obs, answer) {
         sent.push(m);
         if (m.type === "inatObservation") return { ok: true, info: Inat.observationInfo(Object.assign({}, obs, { id: Number(m.id) })) };
         if (m.type === "vision") return { ok: false, error: "fake vision" };
+        if (m.type === "localUp") return { up: false };
         return answer ? answer(m) : undefined;
       },
     },

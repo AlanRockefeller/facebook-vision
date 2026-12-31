@@ -10,13 +10,14 @@ function el(tag, text, attrs) {
 }
 
 async function load() {
-  const s = await store.get(["visionKey", "visionLocalKey", "codexModel", "codexEffort", "codexMaxPhotos", "savedPlaces", "groupPlaces", "skipAhead"]);
+  const s = await store.get(["visionKey", "visionLocalKey", "codexModel", "codexEffort", "codexMaxPhotos", "savedPlaces", "groupPlaces", "skipAhead", "lookAlong"]);
   $("key").value = s.visionKey || "";
   $("localKey").value = s.visionLocalKey || "";
   $("model").value = s.codexModel || "";
   $("effort").value = s.codexEffort || "";
   $("maxPhotos").value = s.codexMaxPhotos || 6;
   $("skipAhead").checked = s.skipAhead !== false;
+  $("lookAlong").checked = s.lookAlong !== false;
   renderPlaces(s.savedPlaces || [], s.groupPlaces || {});
 }
 
@@ -116,6 +117,7 @@ $("saveCodex").onclick = async () => {
 };
 
 $("skipAhead").onchange = () => store.set({ skipAhead: $("skipAhead").checked });
+$("lookAlong").onchange = () => store.set({ lookAlong: $("lookAlong").checked });
 
 async function checkHelper() {
   const h = $("helper");

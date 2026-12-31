@@ -14,7 +14,48 @@
   // Arrowing quickly through Identify shouldn't call the API for every observation
   // that flashes by: load one only after it has been open this long.
   const SETTLE_MS = 800;
+  const SETTLE_OPEN_MS = 200; // with the card left open, when Vision is on this computer
   let seen = { id: null, at: 0 };
+  let localUp = false; // the Vision on this computer is running
+  let localAsked = { at: 0 }; // the latest question whether it is
+  const LOCAL_FRESH_MS = 10000; // it can start or stop while you stay on an observation
+  let lookAlong = true; // setting
+  let cardOpen = false; // you left the card open on the observation shown last
+  let skipOpen = null; // when skipping ahead: whether it was open before the press that opened it
+  let arrived = { id: null, at: 0 };
+
+  // Look up each observation you come to, without a press? Only with the card left
+  // open, and only while the Vision on this computer answers.
+  const looksAlong = () => lookAlong && localUp && cardOpen && !!(current && current.modal);
+
+  function arrive(id) {
+    if (arrived.id !== id) arrived = { id, at: Date.now() };
+    else if (document.hidden || Date.now() - localAsked.at < LOCAL_FRESH_MS) return;
+    const asked = (localAsked = { at: Date.now() });
+    browser.runtime.sendMessage({ type: "localUp" }).catch(() => null).then((r) => {
+      if (asked !== localAsked) return; // a later question's answer counts
+      const was = localUp;
+      localUp = !!(r && r.up);
+      if (localUp !== was) schedule();
+    });
+  }
+
+  // The card stays open on this observation, and Vision looks at it once it has been
+  // open for a moment, not at every one that flashes by.
+  function lookHere(st) {
+    if (st.vision.status !== "idle" || st.vision.refused) return;
+    const wait = arrived.at + SETTLE_OPEN_MS - Date.now();
+    if (wait > 0) return void setTimeout(scanNow, wait);
+    if (st.lookedAt === arrived.at) return; // once per visit
+    st.lookedAt = arrived.at;
+    core.lookLocally(st).then(() => {
+      // Read the next one now, so the card needn't close while it loads.
+      if (!looksAlong() || current.id !== st.info.obsId) return;
+      const order = Inat.gridTiles(document).map((t) => t.id);
+      const next = order[order.indexOf(current.id) + 1];
+      if (next && order.includes(current.id) && !posts.has(`inat:${next}`)) load(next);
+    });
+  }
 
   // Before each Vision or Codex run, re-read the observation, so new IDs, comments
   // or photos added while you work in Identify reach Codex. The background page
@@ -114,8 +155,12 @@
   let ourClick = false; // a ‹, › or tile we press ourselves
   let runningWanted = false;
 
-  browser.storage.local.get(["skipAhead"]).then((s) => { skipAhead = s.skipAhead !== false; });
+  browser.storage.local.get(["skipAhead", "lookAlong"]).then((s) => {
+    skipAhead = s.skipAhead !== false;
+    lookAlong = s.lookAlong !== false;
+  });
   browser.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes.lookAlong) lookAlong = changes.lookAlong.newValue !== false;
     if (area === "local" && changes.skipAhead) {
       skipAhead = changes.skipAhead.newValue !== false;
       if (skipAhead) return;
@@ -338,13 +383,21 @@
     return !!(prev && next) && canOpen(cur.id);
   }
 
+  const closed = act.closed;
+  act.closed = (st) => {
+    cardOpen = false;
+    closed(st);
+  };
+
   // The button and the keys. (Run on the card stays on the observation.)
   const clickTool = act.clickTool;
   act.clickTool = async (st, tool, highlight) => {
     const id = st.info.obsId;
-    const starts = tool !== "dna" && (st[tool].status === "idle" || st[tool].status === "error");
+    const t = st[tool];
+    const starts = tool !== "dna" && (t.status === "idle" || t.status === "error" || (t.status === "running" && t.unasked && !t.pressed));
     const cur = Inat.currentObservation(document, location);
     const here = !!cur && cur.id === id;
+    const wasOpen = !!core.cardState();
     // Not here any more: the second of two keys pressed before it loaded.
     if (!skipAhead || !starts || !(here ? canSkip(cur) : queue.has(id))) return clickTool(st, tool, highlight);
     const e = queue.get(id) || { st, starting: 0, readyAt: 0 };
@@ -355,10 +408,14 @@
       e.starting--;
       queueChanged(st);
     });
+    // The Vision on this computer answers in a moment: stay and see it. If you move on
+    // first, it comes back like the others.
+    if (here && tool === "vision" && localUp && !FBVVision.notLocal(st.info)) return started;
     if (here) {
       visit(id);
       keep(id);
       const step = pos < trail.length - 1 ? null : nextStep(cur);
+      if (!step || !step.hold) skipOpen = wasOpen;
       if (!step && flip(1, cur)) {
         // you had gone back: on to the one after it
       } else if (!step) {
@@ -415,7 +472,8 @@
         } else {
           core.newState(r.info, null);
         }
-        schedule();
+        if (looksAlong()) scanNow();
+        else schedule();
       });
     loading.set(id, p);
   }
@@ -445,13 +503,19 @@
 
   function scan() {
     current = Inat.currentObservation(document, location);
+    if (skipOpen !== null) cardOpen = skipOpen;
+    else if (core.cardState()) cardOpen = true;
+    skipOpen = null;
     if (!current) {
       wanted = null;
       return removeBar();
     }
     if (held !== current.id) held = null;
     seeAnswer();
-    if (current.modal) visit(current.id);
+    if (current.modal) {
+      visit(current.id);
+      arrive(current.id);
+    }
     const st = posts.get(`inat:${current.id}`);
     if (wanted && wanted.id !== current.id) wanted = null; // moved on before it loaded
     if (!st) {
@@ -461,10 +525,11 @@
       // Nor its card: its result and Copy comment would sit beside the wrong
       // observation while this one loads, or for good if it fails to load.
       if (core.cardState()) core.hideCard();
+      const settle = looksAlong() ? SETTLE_OPEN_MS : SETTLE_MS;
       if (seen.id !== current.id) {
         seen = { id: current.id, at: Date.now() };
-        setTimeout(schedule, SETTLE_MS + 50);
-      } else if (Date.now() - seen.at >= SETTLE_MS) {
+        setTimeout(looksAlong() ? scanNow : schedule, settle + 50);
+      } else if (Date.now() - seen.at >= settle) {
         load(current.id);
       }
       return;
@@ -479,7 +544,8 @@
     // or Codex has run (or is running), so flipping back to one brings its result
     // back, and an observation you haven't asked about shows just the button.
     // A card closed with × stays closed on that observation until its button is
-    // pressed again.
+    // pressed again. With Vision on this computer, a card left open stays open, and
+    // each observation is looked up as you come to it (lookHere).
     if (wanted) {
       const { tools } = wanted;
       wanted = null;
@@ -494,9 +560,11 @@
     }
     const cardSt = core.cardState();
     if (cardSt !== st) {
-      if (hasRun(st) && !st.dismissed) core.showCard(st);
+      if ((hasRun(st) || looksAlong()) && !st.dismissed) core.showCard(st);
       else if (cardSt) core.hideCard();
     }
+    cardOpen = core.cardState() === st;
+    if (looksAlong()) lookHere(st);
     window.FBVUi.syncTheme(document);
   }
 
@@ -644,12 +712,16 @@
     pending = true;
     setTimeout(() => {
       pending = false;
-      try {
-        scan();
-      } catch (e) {
-        console.warn("iNat Vision:", e);
-      }
+      scanNow();
     }, 250);
+  }
+
+  function scanNow() {
+    try {
+      scan();
+    } catch (e) {
+      console.warn("iNat Vision:", e);
+    }
   }
 
   const ours = (n) => n.nodeName === "FBV-BAR" || n.nodeName === "FBV-CARD";

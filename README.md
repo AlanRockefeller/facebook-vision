@@ -58,7 +58,12 @@ The read-only sandbox alone isn't enough: it still lets commands read any file o
 
 ## Vision on this computer
 
-If you run a copy of Vision's API v1 at `http://127.0.0.1:8020/api`, paste its key in the settings (**Key of a Vision on this computer**) and press **Save**. **Test** checks the key but doesn't save it. The extension doesn't start it.
+If you run a copy of Vision's API v1 at `http://127.0.0.1:8020/api`, paste its key in the settings (**Key of a Vision on this computer**) and press **Save**. **Test** checks the key but doesn't save it.
+
+**Starting it:** run `host/install-host.sh --local-vision DIR` once, with the folder that holds its `serve_local.py` and `.venv`. Then the helper starts it when you press Vision on a find that may run locally, and the site answers while it loads. It's stopped after 20 minutes without a new answer. `--local-vision none` turns this off. Without it you start the server yourself.
+- One that something else started is used, and never stopped.
+- It isn't started when less than 14 GB of memory is free (it takes about 10 GB). After a failed start it isn't tried again for 5 minutes. The card says so in both cases. The server's output is in `$XDG_RUNTIME_DIR/facebook-vision/server.log`, or `~/.cache/facebook-vision/run/server.log` without that variable.
+- To stop it sooner: `pkill -f local_vision.py`.
 
 - **Order:** it's asked first. vision.mycomap.org is asked when it isn't running, is still loading its models, rejects the key, fails, or doesn't answer within 30 s. That's checked on every request, so you can start and stop it at any time.
 - **Which finds may run locally:** MycoMap needs to know which finds Vision was asked about before their DNA records were validated. So finds with a DNA barcode, or that may be sequenced, always go to vision.mycomap.org:
@@ -76,7 +81,10 @@ If you run a copy of Vision's API v1 at `http://127.0.0.1:8020/api`, paste its k
   - On an observation you haven't run anything on, you see just the button.
   - Flip back to one you ran and its card and results come back.
   - Close a card with × and it stays closed on that observation until you press its button again.
-- **Skipping ahead (Identify):** starting Vision or Codex with its key or button moves on to the next observation while it runs.
+- **With [Vision on this computer](#vision-on-this-computer) (Identify):** while it's running and may take the find, pressing Vision stays on the observation, since the answer comes in a moment.
+  - **Looking along:** leave the card open, and each observation you move to is looked up by itself once it has been open for a moment. Close the card with × to stop, or turn it off in the settings.
+  - Only the Vision on this computer is asked this way, never vision.mycomap.org. For a find that must go to the site, the card says why and waits for you to press Vision.
+- **Skipping ahead (Identify):** otherwise, starting Vision or Codex with its key or button moves on to the next observation while it runs.
   - Once there's an answer (or an error), the next → or › opens that observation with its card. The → after that goes on from where you left off. Several answers come in the order they finished. Nothing moves until you press.
   - **Going back:** ← (or ‹) goes back through the observations in the order you saw them, whether or not you ran anything on them, including answers that came back and ones from earlier pages of results. → then comes forward the same way, and from the last one goes on as above, answers included. Each observation is in there once, where you last came to it. Before the first one, ← goes to the one before it on the page. It reaches back 200 observations, until the tab is reloaded.
   - The text beside the button says how many are running or ready.
@@ -192,6 +200,7 @@ python3 host/fbvision_host.py --selftest photo.jpg "found under oaks near Santa 
 - `extension/content/main.js` finds Facebook posts and puts the buttons in.
 - `extension/background.js` downloads and resizes photos, calls Vision and the iNaturalist API, geocodes places, and talks to the helper.
 - `host/fbvision_host.py` is the native helper.
+- `host/local_vision.py` starts and stops the Vision on this computer.
 - `host/barcodes.py` holds the barcode lookup: the database, the search and the naming rules.
 
 ### Real Facebook pages as test fixtures
