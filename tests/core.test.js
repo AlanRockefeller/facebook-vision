@@ -545,3 +545,25 @@ test("an answer nobody pressed for is asked again here only; one you pressed for
   await tick();
   assert.equal(vision[3].msg.localOnly, undefined);
 });
+
+test("a look-up nobody pressed for reads the post again first: a find marked for sequencing since isn't asked", async () => {
+  let add = "";
+  const { core, st, vision, post } = setup({ reload: async (s) => { s.info = Object.assign({}, s.info, { text: add, photos: ["https://scontent.fbcdn.net/new.jpg"] }); } });
+  core.lookLocally(st);
+  await tick();
+  assert.deepEqual(Array.from(vision[0].msg.photos), ["https://scontent.fbcdn.net/new.jpg"]);
+  add = "Will be sequenced";
+  const later = post("fb:2");
+  core.lookLocally(later);
+  await tick();
+  assert.equal(vision.length, 1);
+  assert.match(later.vision.note, /Not looked up by itself: its text[^]*sequenced/);
+  const pressed = post("fb:3");
+  core.lookLocally(pressed);
+  core.act.clickTool(pressed, "vision"); // pressed while it's being read
+  await tick();
+  await tick();
+  assert.equal(vision.length, 2);
+  assert.equal(vision[1].msg.localOnly, undefined, "goes to the site");
+  assert.match(vision[1].msg.notLocal, /sequenced/);
+});

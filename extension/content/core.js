@@ -260,14 +260,21 @@
     // this computer is asked. What it may not or can't answer waits for a press.
     async function lookLocally(st) {
       if (st.vision.status !== "idle") return;
-      const notLocal = FBVVision.notLocal(st.info);
       const waits = (why, refused) => {
         st.vision = Object.assign(idle(), { refused, note: `Not looked up by itself: ${why || "the Vision on this computer didn't answer"}. Run asks vision.mycomap.org.` });
         refresh(st, "vision");
       };
-      if (notLocal) return waits(notLocal, true);
       const run = (st.vision = { status: "running", unasked: true });
       refresh(st, "vision");
+      await reload(st, false); // it may have been read long ago, and marked for sequencing since
+      if (st.vision !== run) return;
+      refresh(st, "meta");
+      const notLocal = FBVVision.notLocal(st.info);
+      if (notLocal && run.pressed) {
+        st.vision = idle();
+        return runVision(st);
+      }
+      if (notLocal) return waits(notLocal, true);
       const r = await sendVision(st, "", true, true);
       if (st.vision !== run) return;
       if (run.pressed || st.visionRerun) { // Vision was pressed meanwhile, or the place changed
