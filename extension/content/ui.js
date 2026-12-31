@@ -632,6 +632,8 @@
           })));
       }
       sec.append(h("div", { class: "muted" }, v.context));
+      if (t.local) sec.append(h("div", { class: "muted" }, "Answered on this computer."));
+      else if (t.notLocal) sec.append(h("div", { class: "muted" }, `Answered by vision.mycomap.org. Not on this computer: ${t.notLocal}.`));
       sec.append(h("div", { class: "row" },
         v.speciesUrl ? link(v.speciesUrl, "Species page") : null,
         h("span", { class: "muted", style: "flex:1" }, v.usage),

@@ -75,6 +75,21 @@
     return lines.join("\n");
   }
 
+  // Why a find must be asked at vision.mycomap.org and not of a Vision on this computer:
+  // it has DNA data, or it may be going to be sequenced (see README). "" when nothing
+  // says so. For iNaturalist the local server checks the observation itself as well.
+  const DNA_WORDS = /\bDNA\b|barcod|\b(?:re)?sequenc|genbank|accession|voucher|mycomap|mycoblitz|fundis/i;
+  const DNA_REGIONS = /\b(?:ITS\d?|LSU)\b/; // capitals only: "its" is a word
+  const RECORD_LINK = /inaturalist\.[a-z.]+\/observations|mushroomobserver\.org/i;
+  function notLocal(info) {
+    if (info.barcodes && info.barcodes.length) return "it has a DNA barcode";
+    const text = [info.text, ...(info.comments || [])].filter(Boolean).join("\n");
+    const word = DNA_WORDS.exec(text) || DNA_REGIONS.exec(text);
+    if (word) return `its text or comments mention "${word[0]}", so it may be sequenced`;
+    if (info.site !== "inat" && RECORD_LINK.test(text)) return "it links to an observation, which may be sequenced";
+    return "";
+  }
+
   function errorMessage(status, body, retryAfterHeader) {
     const code = (body && body.code) || "";
     const detail = (body && body.detail) || "";
@@ -92,7 +107,7 @@
     return msg;
   }
 
-  const api = { view, summaryText, errorMessage, contextLine, usageLine };
+  const api = { view, summaryText, notLocal, errorMessage, contextLine, usageLine };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.FBVVision = api;
 })(typeof window !== "undefined" ? window : globalThis);

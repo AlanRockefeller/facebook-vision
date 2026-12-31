@@ -450,3 +450,64 @@ test("a Vision request that never answers fails, and the line behind it moves on
   await tick();
   assert.equal(st.vision.status, "error", "a late answer changes nothing");
 });
+
+test("a Vision on this computer: finds it may take don't wait in the site's line, the others do", async () => {
+  const { core, st, vision, post } = setup({}, { visionLocalKey: "k" });
+  await tick();
+  core.act.runVision(st);
+  await tick();
+  assert.deepEqual([vision[0].msg.localOnly, vision[0].msg.notLocal], [undefined, undefined]);
+  vision[0].resolve({ ok: false, error: "too many", retryIn: 60, limited: true, notLocal: "it isn't running" });
+  await tick();
+  assert.match(st.vision.waiting, /20 photos a minute/);
+
+  const b = post("fb:2");
+  core.act.runVision(b);
+  await tick();
+  assert.equal(vision[1].msg.localOnly, true, "asked here although the site is in a wait");
+  vision[1].resolve({ ok: true, data: ANSWER, local: true });
+  await tick();
+  assert.deepEqual([b.vision.status, b.vision.local], ["done", true]);
+
+  const c = post("fb:3"); // refused here: it takes its place in the line
+  core.act.runVision(c);
+  await tick();
+  vision[2].resolve({ ok: false, notLocal: "3 has DNA data" });
+  await tick();
+  assert.match(c.vision.waiting, /In line/);
+
+  const d = post("fb:4");
+  d.info.text = "Will be sequenced";
+  core.act.runVision(d);
+  await tick();
+  assert.equal(vision.length, 3, "known to be the site's: not asked here");
+  assert.match(d.vision.waiting, /In line/);
+});
+
+test("a post that mentions sequencing says so even before the settings are read", async () => {
+  const { core, st, vision } = setup();
+  st.info.text = "Will be sequenced";
+  core.act.runVision(st);
+  await tick();
+  assert.match(vision[0].msg.notLocal, /may be sequenced/);
+});
+
+test("the card says which Vision answered, and why it wasn't the one here", async () => {
+  const { w, core, st, vision } = setup();
+  core.act.clickTool(st, "vision");
+  await tick();
+  const text = () => cardRoot(w.document.querySelector("fbv-card")).textContent;
+  vision[0].resolve({ ok: true, data: ANSWER, local: true });
+  await tick();
+  assert.match(text(), /Answered on this computer/);
+  core.act.runVision(st);
+  await tick();
+  vision[1].resolve({ ok: true, data: ANSWER, notLocal: "1 has DNA data" });
+  await tick();
+  assert.match(text(), /Answered by vision\.mycomap\.org\. Not on this computer: 1 has DNA data\./);
+  core.act.runVision(st);
+  await tick();
+  vision[2].resolve({ ok: true, data: ANSWER });
+  await tick();
+  assert.doesNotMatch(text(), /Answered/, "no local Vision set up: nothing to say");
+});

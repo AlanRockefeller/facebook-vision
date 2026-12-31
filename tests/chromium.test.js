@@ -262,3 +262,58 @@ test("fitTaxon: names are looked up once each; one iNaturalist lacks counts as i
   DB.push({ id: 12, name: "Xus", rank: "genus", ancestor_ids: [1, 12] });
   assert.equal((await fit(known)).taxon.id, 12);
 });
+
+test("Vision on this computer is asked first; the site when it's off, loading, failing or refuses", async () => {
+  const { ctx } = loadWorker();
+  ctx.FormData = FormData;
+  Object.assign(ctx, { Blob, keys: { visionKey: "site", visionLocalKey: "here" } });
+  vm.runInContext('resized = async () => new Blob(["x"]); settings = async () => keys;', ctx);
+  const reply = (status, body) => ({ ok: status === 200, status, json: async () => body, headers: { get: () => null } });
+  const ready = () => reply(200, { preload: { state: "ready" } });
+  let health, local, calls;
+  ctx.fetch = async (url, init) => {
+    const what = url.startsWith("http://127.0.0.1:8020/") ? (url.endsWith("/health") ? "health" : "local") : "site";
+    calls.push(what);
+    if (what === "health") return health();
+    assert.equal(init.headers.Authorization, what === "local" ? "Bearer here" : "Bearer site", "each gets its own key only");
+    assert.equal(init.body.get("client_ref"), "inat:5", "the number the local server checks");
+    return what === "local" ? local() : reply(200, { from: "site" });
+  };
+  const run = async (h, l, more) => {
+    [health, local, calls] = [h, l, []];
+    const r = JSON.parse(JSON.stringify(await ctx.identifyVision(Object.assign({ postId: "inat:5", photos: ["u"] }, more))));
+    return [calls.join(), r];
+  };
+  const down = () => { throw new TypeError("refused"); };
+  const slow = () => { throw Object.assign(new Error(), { name: "TimeoutError" }); };
+  const yes = () => reply(200, { from: "here" });
+
+  assert.deepEqual(await run(ready, yes), ["health,local", { ok: true, data: { from: "here" }, local: true }]);
+  const site = async (args, asked, why) => {
+    const [seen, r] = await run(...args);
+    assert.equal(seen, asked);
+    assert.equal(r.data.from, "site");
+    assert.match(r.notLocal, why);
+  };
+  await site([down], "health,site", /isn't running/);
+  await site([slow], "health,site", /in time/);
+  await site([() => reply(200, { preload: { state: "loading" } })], "health,site", /still loading/);
+  await site([() => reply(200, {})], "health,site", /isn't ready/);
+  await site([ready, () => reply(409, { code: "not_local", detail: "5 has DNA data (DNA Barcode ITS): ask vision.mycomap.org instead" })], "health,local,site", /^5 has DNA data \(DNA Barcode ITS\)$/);
+  await site([ready, () => reply(401, {})], "health,local,site", /rejected its key/);
+  await site([ready, () => reply(503, {})], "health,local,site", /HTTP 503/);
+  await site([ready, slow], "health,local,site", /in time/);
+  await site([ready, yes, { notLocal: "it has a DNA barcode" }], "site", /DNA barcode/);
+
+  assert.deepEqual(await run(down, yes, { localOnly: true }), ["health", { ok: false, notLocal: "it isn't running" }]);
+  assert.deepEqual(await run(ready, yes, { localOnly: true, notLocal: "it has a DNA barcode" }), ["", { ok: false, notLocal: "it has a DNA barcode" }]);
+
+  ctx.keys = { visionLocalKey: "here" }; // no key for the site
+  assert.equal((await run(ready, yes))[1].local, true);
+  const [seen, r] = await run(down, yes);
+  assert.deepEqual([seen, r.ok, r.needsKey], ["health", false, true]);
+  assert.match(r.error, /isn't running.*Add your MycoMap Vision key/);
+
+  ctx.keys = { visionKey: "site" }; // no local one: never contacted
+  assert.deepEqual(await run(ready, yes), ["site", { ok: true, data: { from: "site" } }]);
+});

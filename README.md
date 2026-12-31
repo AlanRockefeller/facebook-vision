@@ -14,6 +14,7 @@ It also works in **iNaturalist's Identify** (`inaturalist.org/observations/ident
 
 - Firefox 142 or newer, or Chromium 120 or newer (also Chrome, Brave, Edge, Vivaldi).
 - For **Vision**: a MycoMap Vision API key (mycomap.org/vision-keys).
+  - Optional: a copy of Vision's API on this computer. See [Vision on this computer](#vision-on-this-computer).
 - For **Codex** (optional): the [Codex CLI](https://github.com/openai/codex), signed in, and Python 3.11 or newer for the helper. The helper is a Python script registered with the browser's native messaging; `host/install-host.sh` writes the Linux locations only.
 
 ## What goes where
@@ -21,6 +22,7 @@ It also works in **iNaturalist's Identify** (`inaturalist.org/observations/ident
 | Sent to | What |
 | --- | --- |
 | vision.mycomap.org (API v1, keeps nothing) | photos re-encoded to ≤1024 px without EXIF; the place if set; the date (today for Facebook, the observed date for iNaturalist) |
+| 127.0.0.1:8020, only if you set up a Vision on this computer | the same, instead of to vision.mycomap.org |
 | OpenAI, through your local `codex` | photos (≤1600 px), post text, group name, up to 10 visible comments, date, place name |
 | api.inaturalist.org | the id of the observation you open; a name you click that is provisional or has a rank in it (`subsp.`); the names you tick or type to find a taxon that includes them (public API, no cookies) |
 | nominatim.openstreetmap.org | only place names you look up or highlight, or Codex's place guess when you click "Use for Vision" |
@@ -53,6 +55,17 @@ The read-only sandbox alone isn't enough: it still lets commands read any file o
   - tick **Use for every post in this group** to give a regional group a default place
 - **Re-running:** a changed place re-runs Vision with the same `client_ref`, so it isn't charged twice.
 - **Why it's off by default:** a wrong place hurts Vision more than no place.
+
+## Vision on this computer
+
+If you run a copy of Vision's API v1 at `http://127.0.0.1:8020/api`, paste its key in the settings (**Key of a Vision on this computer**) and press **Test**. The extension doesn't start it.
+
+- **Order:** it's asked first. vision.mycomap.org is asked when it isn't running, is still loading its models, rejects the key, fails, or doesn't answer within 30 s. That's checked on every request, so you can start and stop it at any time.
+- **Which finds may run locally:** MycoMap needs to know which finds Vision was asked about before their DNA records were validated. So finds with a DNA barcode, or that may be sequenced, always go to vision.mycomap.org:
+  - **iNaturalist:** the extension sends an observation to the site if it has a `DNA Barcode ITS` field, or its notes or comments mention DNA, sequencing, a voucher or the like. The rest go to the local server with the observation's number (`client_ref=inat:<id>`), and that server must check the observation and refuse with HTTP 409 and code `not_local` if it has DNA data or may be sequenced. The extension relies on that check, so don't use a server without it.
+  - **Facebook:** a post goes to the site if its text or visible comments mention any of those, or link to an iNaturalist or Mushroom Observer observation. Text behind "See more" isn't read. Other posts run locally.
+- **The card** says which one answered, and if it was the site, why.
+- **Limits:** the site's allowance and its 20 photos a minute don't apply to local answers. A find the local copy can take doesn't wait in the site's line.
 
 ## iNaturalist
 

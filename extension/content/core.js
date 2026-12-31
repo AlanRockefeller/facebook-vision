@@ -14,7 +14,7 @@
   function makeCore(site) {
     site = site || {};
     const posts = new Map(); // postId -> state
-    let prefs = { groupPlaces: {}, savedPlaces: [] };
+    let prefs = { groupPlaces: {}, savedPlaces: [], local: false }; // local: a Vision on this computer is set up
 
     // Group places can change outside this page (the settings page, another tab):
     // posts already shown follow, as they do for a change made on a card here.
@@ -26,13 +26,15 @@
       }
     }
 
-    browser.storage.local.get(["groupPlaces", "savedPlaces"]).then((r) => {
+    browser.storage.local.get(["groupPlaces", "savedPlaces", "visionLocalKey"]).then((r) => {
+      prefs.local = !!r.visionLocalKey;
       prefs.savedPlaces = r.savedPlaces || [];
       setGroupPlaces(r.groupPlaces);
     });
     browser.storage.onChanged.addListener((changes, area) => {
       if (area !== "local") return;
       if (changes.groupPlaces) setGroupPlaces(changes.groupPlaces.newValue);
+      if (changes.visionLocalKey) prefs.local = !!changes.visionLocalKey.newValue;
       if (changes.savedPlaces) prefs.savedPlaces = changes.savedPlaces.newValue || [];
     });
 
@@ -165,7 +167,33 @@
         run.waiting = waiting;
         refresh(st, "vision");
       };
+      let notLocal = FBVVision.notLocal(st.info); // always sent: a Facebook post is checked nowhere else
+      const send = async (localOnly) => {
+        st.visionRerun = false; // this request carries the place and date as they are now
+        st.visionAsked = askedFor(st);
+        let timer;
+        try {
+          return await Promise.race([
+            browser.runtime.sendMessage(Object.assign({
+              type: "vision", postId: st.id, photos: st.info.visionPhotos || st.info.photos, place: st.place, date: st.date,
+            }, notLocal && { notLocal }, localOnly && { localOnly })),
+            new Promise((res) => (timer = setTimeout(res, VISION_ANSWER, { ok: false, error: "MycoMap Vision didn't answer. Try again." }))),
+          ]);
+        } catch (e) {
+          return { ok: false, error: e.message || String(e) };
+        } finally {
+          clearTimeout(timer);
+        }
+      };
       try {
+        // The line and the wait are the site's. The Vision on this computer has
+        // neither, so a find it may take doesn't stand in them.
+        if (prefs.local && !notLocal && (visionWaiting || Date.now() < visionHold)) {
+          const r = await send(true);
+          if (st.vision !== run) return null;
+          if (r && r.ok) return r;
+          notLocal = (r && r.notLocal) || "";
+        }
         for (;;) {
           if (!leave && (visionWaiting || Date.now() < visionHold)) {
             const ahead = visionLine;
@@ -186,21 +214,8 @@
           }
           if (st.vision !== run) return null;
           say("");
-          st.visionRerun = false; // this request carries the place and date as they are now
-          st.visionAsked = askedFor(st);
-          let r, timer;
-          try {
-            r = await Promise.race([
-              browser.runtime.sendMessage({
-                type: "vision", postId: st.id, photos: st.info.visionPhotos || st.info.photos, place: st.place, date: st.date,
-              }),
-              new Promise((res) => (timer = setTimeout(res, VISION_ANSWER, { ok: false, error: "MycoMap Vision didn't answer. Try again." }))),
-            ]);
-          } catch (e) {
-            r = { ok: false, error: e.message || String(e) };
-          } finally {
-            clearTimeout(timer);
-          }
+          const r = await send(false);
+          if (r && r.notLocal) notLocal = r.notLocal; // known now: the next try goes straight to the site
           // Its wait is rounded, so allow a little more.
           const again = r && !r.ok && r.retryIn > 0;
           if (again) {
@@ -229,7 +244,7 @@
       refresh(st, "meta"); // the re-read may have brought a place or more photos
       const r = await askVision(st, run);
       if (!r) return;
-      st.vision = r.ok ? { status: "done", data: r.data } : { status: "error", error: r.error || "Vision failed.", needsKey: r.needsKey };
+      st.vision = r.ok ? { status: "done", data: r.data, local: r.local, notLocal: r.notLocal } : { status: "error", error: r.error || "Vision failed.", needsKey: r.needsKey };
       // The place or date changed while this request was out: its answer is for the
       // old ones, so ask again (same client_ref, so it isn't charged twice).
       if (st.visionRerun) return runVision(st);

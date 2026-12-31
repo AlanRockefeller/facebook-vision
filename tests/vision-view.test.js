@@ -36,3 +36,18 @@ test("summary text for copying", () => {
   const s = V.summaryText(V.view(answer));
   assert.match(s, /^MycoMap Vision: Panaeolus \(genus, 97%\)/);
 });
+
+test("notLocal: DNA data, or talk of sequencing, keeps a find off the Vision on this computer", () => {
+  const { notLocal } = require("../extension/lib/vision-view.js");
+  const fb = (text, ...comments) => notLocal({ text, comments });
+  assert.equal(fb("Its cap is brown. As a consequence I'm lost, limits and all", "A beautiful specimen"), "");
+  assert.equal(notLocal({}), "");
+  for (const t of ["Will be sequenced", "resequencing it", "DNA says otherwise", "dna pending", "ITS barcode", "ITS1 only", "LSU", "Voucher 123", "on MycoMap", "GenBank PQ1"]) {
+    assert.match(fb(t), /may be sequenced/, t);
+    assert.match(fb("what is it?", t), /may be sequenced/, t);
+  }
+  assert.match(fb("https://www.inaturalist.org/observations/123"), /links to an observation/);
+  assert.match(fb("see mushroomobserver.org/123"), /links to an observation/);
+  assert.equal(notLocal({ site: "inat", text: "same as inaturalist.org/observations/123" }), "", "another observation, not this one");
+  assert.match(notLocal({ site: "inat", text: "", barcodes: [{ bases: "ACGT" }] }), /DNA barcode/);
+});
